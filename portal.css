@@ -106,3 +106,7 @@ dl.kv dt{color:var(--muted);font-size:12px} dl.kv dd{margin:0;word-break:break-a
   .cons-head{margin:0 0 16px;border-radius:0;-webkit-print-color-adjust:exact;print-color-adjust:exact}
   .verdict{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 }
+.usage{margin-bottom:16px;display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.bar{height:8px;background:var(--line);border-radius:6px;overflow:hidden;margin:6px 0 4px}.bar>i{display:block;height:100%;background:var(--green)}
+.bar.warn>i{background:var(--ocre)}.bar.bad>i{background:var(--danger)}
+@media (max-width:860px){.usage{grid-template-columns:1fr}}

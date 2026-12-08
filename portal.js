@@ -404,7 +404,24 @@ $("b-code").onclick = async () => {
     tick(); codeTimer = setInterval(tick, 1000);
   } catch (e) { $("c-err").textContent = e.message; } finally { $("b-code").disabled = false; }
 };
+async function loadUsage() {
+  if (!can("audit.read")) return;
+  try {
+    const u = await rpc("storage_usage");
+    const mb = (b) => (b / 1048576).toFixed(b < 10485760 ? 1 : 0);
+    const item = (label, used, limit, extra) => {
+      const p = Math.min(100, used / limit * 100), cls = p >= 90 ? "bad" : p >= 80 ? "warn" : "";
+      return `<div><b>${label}</b><div class="bar ${cls}"><i style="width:${Math.max(p, 1)}%"></i></div>
+        <div class="muted small">${mb(used)} MB de ${mb(limit)} MB (${p.toFixed(1)}%)${extra}</div>
+        ${p >= 80 ? `<div class="warn small">Se acerca al límite del plan gratuito: conviene pasar a Supabase Pro.</div>` : ""}</div>`;
+    };
+    $("usage").innerHTML = item("Espacio de registros", u.db_bytes, u.db_limit_bytes, ` · ${Number(u.events).toLocaleString("es-MX")} registros`) +
+      item("Espacio de fotos de evidencia", u.files_bytes, u.files_limit_bytes, "");
+    $("usage").classList.remove("hidden");
+  } catch { /* sin permiso: no se muestra */ }
+}
 async function loadDevices() {
+  loadUsage();
   try {
     const rows = (await rpc("devices")) || [];
     const owner = (await rpc("live_status")).reduce((m, r) => (r.device_id && (m[r.device_id] = name(r.worker_id, r.employee_number)), m), {});

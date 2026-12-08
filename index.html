@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Bitácora PEM · Portal de RH</title>
+<link rel="icon" href="assets/pem-verde-sin-descriptor.png">
+<link rel="stylesheet" href="portal.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+</head>
+<body>
+
+<!-- ============ Acceso ============ -->
+<section id="v-login" class="auth hidden">
+  <div class="auth-card">
+    <div class="auth-head"><img src="assets/pem-blanco-sin-descriptor.png" alt="PEM"><div><b>Bitácora PEM</b><span>Portal de Recursos Humanos</span></div></div>
+    <form id="f-login" class="auth-body">
+      <h2>Iniciar sesión</h2>
+      <label>Correo<input type="email" id="l-email" autocomplete="username" required></label>
+      <label>Contraseña<input type="password" id="l-pass" autocomplete="current-password" required></label>
+      <button class="btn primary" type="submit">Continuar</button>
+      <p class="err" id="l-err"></p>
+    </form>
+    <form id="f-mfa" class="auth-body hidden">
+      <h2 id="mfa-title">Verificación en dos pasos</h2>
+      <div id="mfa-enroll" class="hidden">
+        <p class="muted">Escanea este código con Google Authenticator, Microsoft Authenticator o similar. Solo se hace una vez.</p>
+        <div class="qr"><img id="mfa-qr" alt="Código QR"></div>
+        <p class="muted small">Si no puedes escanear, captura la clave: <code id="mfa-secret"></code></p>
+      </div>
+      <label>Código de 6 dígitos<input id="mfa-code" inputmode="numeric" maxlength="6" pattern="\d{6}" autocomplete="one-time-code" required></label>
+      <button class="btn primary" type="submit">Verificar</button>
+      <button class="btn link" type="button" id="mfa-cancel">Salir</button>
+      <p class="err" id="mfa-err"></p>
+    </form>
+  </div>
+  <p class="foot">Con tecnología de Tracium — Cada jornada, comprobada.</p>
+</section>
+
+<!-- ============ Portal ============ -->
+<div id="v-app" class="hidden">
+  <header class="top">
+    <img src="assets/pem-blanco-sin-descriptor.png" alt="PEM" class="logo">
+    <div class="brand"><b>Bitácora PEM</b><span>Portal de Recursos Humanos</span></div>
+    <nav id="nav">
+      <button data-tab="vivo" class="on">En vivo</button>
+      <button data-tab="jornadas">Jornadas</button>
+      <button data-tab="persona">Por persona</button>
+      <button data-tab="equipos">Dispositivos</button>
+    </nav>
+    <div class="who"><span id="who-name"></span><button class="btn ghost sm" id="b-logout">Salir</button></div>
+  </header>
+
+  <main>
+    <!-- En vivo -->
+    <section id="t-vivo" class="tab">
+      <div class="row between">
+        <div><h1>Cuadrilla en vivo</h1><p class="muted" id="vivo-upd"></p></div>
+        <button class="btn ghost" id="b-vivo">Actualizar</button>
+      </div>
+      <div class="kpis" id="vivo-kpis"></div>
+      <div class="cards" id="vivo-list"></div>
+      <p class="note">La ubicación se toma solo en el momento de cada registro; no hay rastreo continuo.</p>
+    </section>
+
+    <!-- Jornadas -->
+    <section id="t-jornadas" class="tab hidden">
+      <div class="row between wrap">
+        <div><h1>Jornadas por semana</h1><p class="muted">Horas registradas por persona, de lunes a domingo.</p></div>
+        <div class="row gap">
+          <label class="inline">Semana <input type="week" id="j-week"></label>
+          <button class="btn primary" id="b-excel">Descargar Excel</button>
+        </div>
+      </div>
+      <div class="panel"><table class="grid" id="j-table"></table></div>
+      <p class="note" id="j-note"></p>
+    </section>
+
+    <!-- Por persona -->
+    <section id="t-persona" class="tab hidden">
+      <div class="row between wrap">
+        <div><h1>Registros por persona</h1><p class="muted">Cada registro está firmado por el dispositivo y encadenado. Abre uno para emitir su constancia.</p></div>
+        <div class="row gap">
+          <select id="p-worker"></select>
+          <label class="inline">Del <input type="date" id="p-from"></label>
+          <label class="inline">al <input type="date" id="p-to"></label>
+          <button class="btn ghost" id="b-persona">Consultar</button>
+        </div>
+      </div>
+      <div class="panel"><table class="grid" id="p-table"></table></div>
+    </section>
+
+    <!-- Dispositivos -->
+    <section id="t-equipos" class="tab hidden">
+      <div class="row between wrap">
+        <div><h1>Dispositivos</h1><p class="muted">Teléfonos y tablets registrados. Genera un código para dar de alta uno nuevo.</p></div>
+      </div>
+      <div class="two">
+        <div class="panel pad">
+          <h3>Nuevo código de registro</h3>
+          <label>Tipo
+            <select id="c-mode"><option value="personal">Teléfono personal (un trabajador)</option><option value="kiosk">Tablet de cuadrilla</option></select>
+          </label>
+          <label id="c-w-wrap">Trabajador <select id="c-worker"></select></label>
+          <label id="c-crew-wrap" class="hidden">Cuadrilla <select id="c-crew"></select></label>
+          <button class="btn primary" id="b-code">Generar código</button>
+          <div id="c-out" class="code-out hidden"><div class="code" id="c-code"></div><p class="muted" id="c-exp"></p></div>
+          <p class="err" id="c-err"></p>
+        </div>
+        <div class="panel"><table class="grid" id="d-table"></table></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- Detalle / constancia -->
+<div id="modal" class="modal hidden">
+  <div class="sheet">
+    <button class="x" id="m-close" aria-label="Cerrar">×</button>
+    <div id="m-body"></div>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+<script src="config.js"></script>
+<script src="portal.js"></script>
+</body>
+</html>

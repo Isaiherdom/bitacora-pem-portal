@@ -137,8 +137,18 @@ async function enter() {
     }
     fillSelects();
     $("nav").querySelector('[data-tab="equipos"]').classList.toggle("hidden", !can("devices.manage"));
+    $("nav").querySelector('[data-tab="personal"]').classList.toggle("hidden", !can("people.manage"));
     tab("vivo");
   } catch (err) { show("v-login"); $("f-login").classList.remove("hidden"); $("f-mfa").classList.add("hidden"); $("l-err").textContent = err.message; await sb.auth.signOut(); }
+}
+
+async function reloadWorkers() {
+  S.workers = (await rpc("workers")) || [];
+  if (can("people.pii.read")) {
+    try { for (const w of await rpc("worker_directory", { p_reason: "consulta del portal de RH" })) S.names[w.id] = w.full_name || w.employee_number; }
+    catch { /* sin nombres */ }
+  }
+  fillSelects();
 }
 
 // ---------------- Navegación ----------------
@@ -150,6 +160,7 @@ function tab(t) {
   if (t === "vivo") { loadLive(); S.liveTimer = setInterval(loadLive, 60000); }
   if (t === "jornadas") loadWeek();
   if (t === "persona") loadPerson();
+  if (t === "personal") loadPeople();
   if (t === "equipos") loadDevices();
 }
 function fillSelects() {
@@ -157,6 +168,8 @@ function fillSelects() {
     .map((w) => `<option value="${w.id}">${esc(name(w.id, w.employee_number))} · ${esc(w.employee_number)}</option>`).join("");
   $("p-worker").innerHTML = opts; $("c-worker").innerHTML = opts;
   $("c-crew").innerHTML = S.org.crews.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("");
+  $("w-crew").innerHTML = `<option value="">Sin cuadrilla</option>` + S.org.crews.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("");
+  $("j-month").value = localDate().slice(0, 7);
   const today = localDate();
   $("j-week").value = isoWeekValue(today);
   $("p-to").value = today; $("p-from").value = addDays(today, -6);
@@ -382,6 +395,115 @@ async function openProof(id) {
 $("m-close").onclick = () => $("modal").classList.add("hidden");
 $("modal").onclick = (e) => { if (e.target.id === "modal") $("modal").classList.add("hidden"); };
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("modal").classList.add("hidden"); });
+
+// ---------------- Personal ----------------
+const TYPE = { field: "Campo", office: "Oficina" };
+function loadPeople() {
+  const crew = (id) => S.org.crews.find((c) => c.id === id)?.name || "—";
+  const rows = [...S.workers].sort((a, b) => a.employee_number.localeCompare(b.employee_number));
+  $("w-table").innerHTML = `<thead><tr><th>Número</th><th>Nombre</th><th>Tipo</th><th>Cuadrilla</th><th>Estado</th><th></th></tr></thead><tbody>` +
+    (rows.map((w) => `<tr>
+      <td>${esc(w.employee_number)}</td><td><b>${esc(S.names[w.id] || "—")}</b></td>
+      <td>${esc(TYPE[w.worker_type] || w.worker_type)}</td><td>${esc(crew(w.crew_id))}</td>
+      <td>${w.status === "active" ? `<span class="pill A">Activo</span>` : `<span class="pill C">${esc(w.status)}</span>`}</td>
+      <td><button class="btn ghost sm" data-pin="${w.id}">Cambiar PIN</button></td></tr>`).join("") ||
+      `<tr><td colspan="6" class="empty">Aún no hay trabajadores.</td></tr>`) + "</tbody>";
+  $("w-table").querySelectorAll("button[data-pin]").forEach((b) => b.onclick = async () => {
+    const pin = prompt("Nuevo PIN de 6 dígitos para la tablet de cuadrilla:");
+    if (pin === null) return;
+    if (!/^\d{6}$/.test(pin)) { toast("El PIN debe tener 6 dígitos."); return; }
+    try { await rpc("set_worker_pin", { p_worker: b.dataset.pin, p_pin: pin }); toast("PIN actualizado. La tablet lo recibe al sincronizar."); }
+    catch (e) { toast(e.message); }
+  });
+}
+$("f-worker").addEventListener("submit", async (e) => {
+  e.preventDefault(); $("w-err").textContent = "";
+  try {
+    await rpc("create_worker_full", {
+      p_employee_number: $("w-num").value.trim(), p_full_name: $("w-name").value.trim(),
+      p_worker_type: $("w-type").value, p_pin: $("w-pin").value.trim(), p_crew: $("w-crew").value || null,
+    });
+    toast("Trabajador dado de alta.");
+    $("f-worker").reset();
+    await reloadWorkers(); loadPeople();
+  } catch (err) {
+    $("w-err").textContent = /duplicate|unique/i.test(err.message) ? "Ese número de empleado ya existe." : err.message;
+  }
+});
+
+// ---------------- Expediente mensual ----------------
+$("b-exp").onclick = async () => {
+  const month = $("j-month").value; if (!month) return;
+  const btn = $("b-exp"); btn.disabled = true; btn.textContent = "Generando…";
+  try {
+    const first = month + "-01";
+    const next = new Date(first + "T12:00:00Z"); next.setUTCMonth(next.getUTCMonth() + 1);
+    const last = addDays(next.toISOString().slice(0, 10), -1);
+    const from = new Date(first + "T00:00:00"), to = new Date(last + "T23:59:59.999");
+    const [days, weeks, events] = await Promise.all([
+      rpc("workdays", { p_from: first, p_to: last }),
+      rpc("weekly_summary", { p_from: mondayOf(first), p_to: last }),
+      rpc("events_export", { p_from: from.toISOString(), p_to: to.toISOString() }),
+    ]);
+    const emp = (id) => S.workers.find((w) => w.id === id)?.employee_number || "";
+    const dateTime = (d) => d ? fmt(d, { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "";
+    const resumen = (weeks || []).map((w) => ({
+      "No. empleado": emp(w.worker_id), "Nombre": name(w.worker_id, ""), "Semana (lunes)": w.week_start,
+      "Horas de jornada": Number(w.work_hours), "Horas en emergencia": Number(w.emergency_hours),
+      "Límite semanal (h)": Number(w.weekly_max_hours),
+      "Excedente sobre el límite (h)": Math.max(Number(w.work_hours) - Number(w.weekly_max_hours), 0),
+      "Confianza mínima de hora": w.min_confidence, "Inconformidad": w.has_disputes ? "Sí" : "No",
+    }));
+    const diario = (days || []).map((d) => ({
+      "No. empleado": emp(d.worker_id), "Nombre": name(d.worker_id, ""), "Fecha": d.work_date,
+      "Horas de jornada": +h(d.work_minutes), "Horas de descanso": +h(d.rest_minutes), "Horas de emergencia": +h(d.emergency_minutes),
+      ...Object.fromEntries(Object.entries(d.minutes_by_status || {}).map(([k, v]) => [`${STATUS[k] || k} (h)`, +h(v)])),
+      "Confianza mínima": d.min_confidence, "Cierre": { closed: "Cerrada", partial: "Parcial", open: "Abierta" }[d.closure_status] || d.closure_status,
+      "Inconformidad": d.has_disputes ? "Sí" : "No",
+    }));
+    const registros = (events || []).map((e) => ({
+      "No. empleado": emp(e.worker_id), "Nombre": name(e.worker_id, ""), "Fecha y hora": dateTime(e.occurred_at),
+      "Registro": TYPES[e.type_code] || e.type_code, "Detalle": detail({ type_code: e.type_code, payload: e.payload }),
+      "Calidad de hora": e.confidence, "Recibido": dateTime(e.received_at),
+      "Ubicación": e.lat != null ? `${Number(e.lat).toFixed(5)}, ${Number(e.lon).toFixed(5)}` : "",
+      "Dispositivo": e.device_id, "N.º en el dispositivo": e.seq, "Huella SHA-256": e.hash, "ID del registro": e.event_id,
+    }));
+    const notas = [
+      `Expediente de registro electrónico de jornada · ${S.me.tenant?.name || ""}`,
+      `Periodo: ${first} a ${last} (zona horaria ${TZ})`,
+      `Generado: ${fFull(new Date())} por ${S.me.tenant_user?.display_name || ""}`,
+      `Personas: ${new Set((events || []).map((e) => e.worker_id)).size} · Registros: ${(events || []).length}`,
+      "Base legal: artículo 132, fracción XXXIV, de la Ley Federal del Trabajo.",
+      "Calidad de hora: A = verificada con servidor; B = reloj interno del equipo; C = hora del teléfono.",
+      "Cada registro está firmado por el dispositivo (ECDSA P-256) y encadenado; su constancia individual se emite desde el portal con el ID del registro.",
+      "La huella SHA-256 de este archivo quedó anotada en la bitácora de auditoría de Bitácora PEM al generarlo.",
+      "El excedente sobre el límite semanal es informativo; su clasificación la define Recursos Humanos.",
+    ].map((t) => ({ "Bitácora PEM": t }));
+    const wb = XLSX.utils.book_new();
+    const sheet = (rows) => XLSX.utils.json_to_sheet(rows.length ? rows : [{ "Sin datos": "" }]);
+    XLSX.utils.book_append_sheet(wb, sheet(notas), "Notas");
+    XLSX.utils.book_append_sheet(wb, sheet(resumen), "Resumen semanal");
+    XLSX.utils.book_append_sheet(wb, sheet(diario), "Jornadas diarias");
+    XLSX.utils.book_append_sheet(wb, sheet(registros), "Registros");
+    const bytes = XLSX.write(wb, { type: "array", bookType: "xlsx" });
+    const digest = hex(await crypto.subtle.digest("SHA-256", bytes));
+    await rpc("log_export", { p_kind: "monthly", p_period: month, p_sha256: digest, p_rows: registros.length });
+    const fname = `BitacoraPEM-expediente-${month}.xlsx`;
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+    a.download = fname; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    $("m-body").innerHTML = `
+      <div class="cons-head"><img src="assets/pem-blanco-sin-descriptor.png" alt="PEM"><div><b>Expediente del mes ${esc(month)}</b><span>Bitácora PEM · generado ${esc(fFull(new Date()))}</span></div></div>
+      <div class="verdict ok">Se descargó ${esc(fname)} con ${registros.length} registros.</div>
+      <dl class="kv"><dt>Huella SHA-256 del archivo</dt><dd class="mono">${digest}</dd>
+      <dt>Constancia</dt><dd>La huella quedó anotada en la bitácora de auditoría. Si alguien modifica el archivo, la huella ya no coincide.</dd></dl>
+      <p class="note">Guárdalo en la carpeta de expedientes de RH (por ejemplo, SharePoint de PEM) junto con esta huella. Conserva cada expediente durante la relación laboral y al menos un año después.</p>
+      <div class="row gap no-print" style="margin-top:14px"><button class="btn primary" onclick="window.print()">Imprimir esta hoja</button></div>`;
+    $("modal").classList.remove("hidden");
+  } catch (e) { toast(e.message); }
+  finally { btn.disabled = false; btn.textContent = "Expediente del mes"; }
+};
 
 // ---------------- Dispositivos ----------------
 $("c-mode").onchange = () => {

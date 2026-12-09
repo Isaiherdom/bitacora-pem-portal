@@ -41,10 +41,10 @@ input:focus,select:focus{outline:2px solid var(--green);outline-offset:-1px}
   background:linear-gradient(rgba(0,0,0,.35),rgba(0,0,0,.35)),url(assets/textura-pizarra.jpg) center/cover}
 .top .logo{height:26px}
 .brand{line-height:1.15;padding-right:14px;border-right:1px solid rgba(255,255,255,.25)} .brand b{display:block;font-size:15px} .brand span{font-size:11px;opacity:.8}
-nav{display:flex;gap:4px;flex:1}
+nav{display:flex;gap:4px;flex:1 1 auto;min-width:0;overflow-x:auto}
 nav button{background:none;border:0;color:#dfe3e6;font:inherit;font-weight:600;padding:8px 12px;border-radius:8px;cursor:pointer}
 nav button:hover{background:rgba(255,255,255,.08)} nav button.on{background:rgba(255,255,255,.16);color:#fff}
-.who{display:flex;align-items:center;gap:10px;font-size:13px}
+.who{display:flex;align-items:center;gap:10px;font-size:13px;margin-left:auto;flex:0 0 auto;white-space:nowrap}
 .who .btn.ghost{background:transparent;color:#fff;border-color:rgba(255,255,255,.4)}
 main{max-width:1200px;margin:0 auto;padding:24px 22px 60px}
 .tab>.row:first-child{margin-bottom:16px}

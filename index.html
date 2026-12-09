@@ -48,6 +48,7 @@
       <button data-tab="vivo" class="on">En vivo</button>
       <button data-tab="jornadas">Jornadas</button>
       <button data-tab="persona">Por persona</button>
+      <button data-tab="personal">Personal</button>
       <button data-tab="equipos">Dispositivos</button>
     </nav>
     <div class="who"><span id="who-name"></span><button class="btn ghost sm" id="b-logout">Salir</button></div>
@@ -71,7 +72,9 @@
         <div><h1>Jornadas por semana</h1><p class="muted">Horas registradas por persona, de lunes a domingo.</p></div>
         <div class="row gap">
           <label class="inline">Semana <input type="week" id="j-week"></label>
-          <button class="btn primary" id="b-excel">Descargar Excel</button>
+          <button class="btn ghost" id="b-excel">Excel de la semana</button>
+          <label class="inline">Mes <input type="month" id="j-month"></label>
+          <button class="btn primary" id="b-exp">Expediente del mes</button>
         </div>
       </div>
       <div class="panel"><table class="grid" id="j-table"></table></div>
@@ -90,6 +93,29 @@
         </div>
       </div>
       <div class="panel"><table class="grid" id="p-table"></table></div>
+    </section>
+
+    <!-- Personal -->
+    <section id="t-personal" class="tab hidden">
+      <div class="row between wrap">
+        <div><h1>Personal</h1><p class="muted">Alta de trabajadores y PIN para la tablet de cuadrilla.</p></div>
+      </div>
+      <div class="two">
+        <form class="panel pad" id="f-worker">
+          <h3>Nuevo trabajador</h3>
+          <label>Número de empleado<input id="w-num" required maxlength="20" placeholder="PEM-0002"></label>
+          <label>Nombre completo<input id="w-name" required maxlength="120"></label>
+          <label>Tipo
+            <select id="w-type"><option value="field">Campo</option><option value="office">Oficina</option></select>
+          </label>
+          <label>Cuadrilla <select id="w-crew"></select></label>
+          <label>PIN de 6 dígitos (para la tablet)<input id="w-pin" required inputmode="numeric" pattern="\d{6}" maxlength="6"></label>
+          <button class="btn primary" type="submit">Dar de alta</button>
+          <p class="note">Entrega el PIN en persona. En su teléfono propio, cada trabajador crea además su PIN personal.</p>
+          <p class="err" id="w-err"></p>
+        </form>
+        <div class="panel"><table class="grid" id="w-table"></table></div>
+      </div>
     </section>
 
     <!-- Dispositivos -->

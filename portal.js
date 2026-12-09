@@ -1,9 +1,9 @@
-// Bitácora PEM · Portal de RH (Tracium)
+// Bitácora PEM · Portal de RH
 // Aplicación estática: toda la seguridad vive en Supabase (RLS, permisos por rol y
 // verificación en dos pasos obligatoria). Este archivo solo presenta datos.
 (() => {
 "use strict";
-const CFG = window.TRACIUM;
+const CFG = window.BITACORA;
 const sb = window.supabase.createClient(CFG.url, CFG.key, {
   db: { schema: "api" },
   auth: { persistSession: true, storage: window.sessionStorage },

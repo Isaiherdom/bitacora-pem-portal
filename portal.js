@@ -64,6 +64,10 @@ const weekToMonday = (v) => {
 const name = (id, num) => S.names[id] || num || "—";
 const toast = (msg) => { const t = $("toast"); t.textContent = msg; t.classList.remove("hidden"); setTimeout(() => t.classList.add("hidden"), 3200); };
 const can = (p) => S.perms.has(p);
+const NOTICE = CFG.dailyNotice ?? 8, ALERT = CFG.dailyAlert ?? 12;
+/** Clase de alerta para las horas de un día (solo visible para RH). */
+const dayAlert = (hours) => hours > ALERT ? "red" : hours > NOTICE ? "amber" : "";
+const dayAlertText = (hours) => hours > ALERT ? `Sobre ${ALERT} h` : hours > NOTICE ? `Sobre ${NOTICE} h` : "";
 
 async function rpc(fn, args) {
   const { data, error } = await sb.rpc(fn, args || {});
@@ -235,13 +239,15 @@ async function loadWeek() {
       const cells = dates.map((d) => {
         const x = byW[id]?.[d]; if (!x) return `<td class="num muted">—</td>`;
         const flag = x.has_disputes ? " ⚑" : x.closure_status !== "closed" ? " ·" : "";
-        return `<td class="num" title="${esc(x.closure_status === "closed" ? "Jornada cerrada" : "Jornada sin cerrar")}">${h(x.work_minutes)}${flag}</td>`;
+        const hrs = x.work_minutes / 60, al = dayAlert(hrs);
+        const tip = [x.closure_status === "closed" ? "Jornada cerrada" : "Jornada sin cerrar", dayAlertText(hrs)].filter(Boolean).join(" · ");
+        return `<td class="num ${al}" title="${esc(tip)}">${h(x.work_minutes)}${flag}</td>`;
       }).join("");
       const tot = Number(wk.work_hours || 0), over = Math.max(tot - limit, 0);
       const travel = Object.values(byW[id] || {}).reduce((s, x) => s + (x.minutes_by_status?.TRASLADO || 0), 0);
       return `<tr class="click" data-w="${id}"><td><b>${esc(name(id, emp(id)))}</b><div class="muted small">${esc(emp(id) || "")}</div></td>${cells}
-        <td class="num"><b>${tot.toFixed(1)}</b></td><td class="num">${h(travel)}</td>
-        <td class="num ${over > 0 ? "warn" : ""}">${over.toFixed(1)}</td>
+        <td class="num ${over > 0 ? "red" : ""}"><b>${tot.toFixed(1)}</b></td><td class="num">${h(travel)}</td>
+        <td class="num ${over > 0 ? "red" : ""}">${over.toFixed(1)}</td>
         <td>${wk.min_confidence ? `<span class="pill ${wk.min_confidence}">${wk.min_confidence}</span>` : ""} ${wk.has_disputes ? `<span class="pill C">Inconformidad</span>` : ""}</td></tr>`;
     });
     $("j-table").innerHTML = `<thead><tr><th>Persona</th>${head}<th class="num">Total</th><th class="num">Traslado</th><th class="num">Sobre ${limit} h</th><th>Calidad</th></tr></thead>
@@ -249,6 +255,9 @@ async function loadWeek() {
     $("j-table").querySelectorAll("tr.click").forEach((r) => r.onclick = () => {
       $("p-worker").value = r.dataset.w; $("p-from").value = from; $("p-to").value = addDays(from, 6); tab("persona");
     });
+    $("j-legend").innerHTML = `<span><i style="background:#fbf1e3;border:1px solid #e8cfa6"></i>Día sobre ${NOTICE} h</span>
+      <span><i style="background:#fbe9e7;border:1px solid #f0b8b0"></i>Día sobre ${ALERT} h o semana sobre ${limit} h</span>
+      <span>Alertas visibles solo para RH</span>`;
     $("j-note").innerHTML = `Horas de jornada por día. <b>·</b> jornada sin cerrar por el trabajador; <b>⚑</b> el trabajador manifestó inconformidad. ` +
       `El traslado se muestra aparte y no se suma al total mientras se define su tratamiento. ` +
       `“Sobre ${limit} h” solo indica el excedente frente al límite semanal legal vigente; su clasificación y pago se configurarán cuando RH confirme el esquema de jornada.`;
@@ -264,13 +273,15 @@ $("b-excel").onclick = async () => {
       "Horas de jornada": Number(w.work_hours), "Horas en emergencia": Number(w.emergency_hours),
       "Límite semanal (h)": Number(w.weekly_max_hours), "Excedente sobre el límite (h)": Math.max(Number(w.work_hours) - Number(w.weekly_max_hours), 0),
       "Confianza mínima de hora": w.min_confidence, "Inconformidad": w.has_disputes ? "Sí" : "No",
+      [`Días sobre ${NOTICE} h`]: days.filter((d) => d.worker_id === w.worker_id && d.work_minutes / 60 > NOTICE).length,
+      [`Días sobre ${ALERT} h`]: days.filter((d) => d.worker_id === w.worker_id && d.work_minutes / 60 > ALERT).length,
     }));
     const diario = days.map((d) => ({
       "No. empleado": emp(d.worker_id), "Nombre": name(d.worker_id, ""), "Fecha": d.work_date,
       "Horas de jornada": +h(d.work_minutes), "Horas de descanso": +h(d.rest_minutes), "Horas de emergencia": +h(d.emergency_minutes),
       ...Object.fromEntries(Object.entries(d.minutes_by_status || {}).map(([k, v]) => [`${STATUS[k] || k} (h)`, +h(v)])),
       "Confianza mínima": d.min_confidence, "Cierre": { closed: "Cerrada", partial: "Parcial", open: "Abierta" }[d.closure_status] || d.closure_status,
-      "Inconformidad": d.has_disputes ? "Sí" : "No",
+      "Inconformidad": d.has_disputes ? "Sí" : "No", "Alerta": dayAlertText(d.work_minutes / 60),
     }));
     const notas = [
       { "Bitácora PEM": "Reporte de jornadas" }, { "Bitácora PEM": `Periodo: ${from} a ${to} (zona horaria ${TZ})` },
@@ -453,13 +464,15 @@ $("b-exp").onclick = async () => {
       "Límite semanal (h)": Number(w.weekly_max_hours),
       "Excedente sobre el límite (h)": Math.max(Number(w.work_hours) - Number(w.weekly_max_hours), 0),
       "Confianza mínima de hora": w.min_confidence, "Inconformidad": w.has_disputes ? "Sí" : "No",
+      [`Días sobre ${NOTICE} h`]: (days || []).filter((d) => d.worker_id === w.worker_id && d.work_minutes / 60 > NOTICE).length,
+      [`Días sobre ${ALERT} h`]: (days || []).filter((d) => d.worker_id === w.worker_id && d.work_minutes / 60 > ALERT).length,
     }));
     const diario = (days || []).map((d) => ({
       "No. empleado": emp(d.worker_id), "Nombre": name(d.worker_id, ""), "Fecha": d.work_date,
       "Horas de jornada": +h(d.work_minutes), "Horas de descanso": +h(d.rest_minutes), "Horas de emergencia": +h(d.emergency_minutes),
       ...Object.fromEntries(Object.entries(d.minutes_by_status || {}).map(([k, v]) => [`${STATUS[k] || k} (h)`, +h(v)])),
       "Confianza mínima": d.min_confidence, "Cierre": { closed: "Cerrada", partial: "Parcial", open: "Abierta" }[d.closure_status] || d.closure_status,
-      "Inconformidad": d.has_disputes ? "Sí" : "No",
+      "Inconformidad": d.has_disputes ? "Sí" : "No", "Alerta": dayAlertText(d.work_minutes / 60),
     }));
     const registros = (events || []).map((e) => ({
       "No. empleado": emp(e.worker_id), "Nombre": name(e.worker_id, ""), "Fecha y hora": dateTime(e.occurred_at),

@@ -110,3 +110,8 @@ dl.kv dt{color:var(--muted);font-size:12px} dl.kv dd{margin:0;word-break:break-a
 .bar{height:8px;background:var(--line);border-radius:6px;overflow:hidden;margin:6px 0 4px}.bar>i{display:block;height:100%;background:var(--green)}
 .bar.warn>i{background:var(--ocre)}.bar.bad>i{background:var(--danger)}
 @media (max-width:860px){.usage{grid-template-columns:1fr}}
+.grid td.amber{background:#fbf1e3;color:#8a5a26;font-weight:600}
+.grid td.red{background:#fbe9e7;color:var(--danger);font-weight:700}
+.legend{display:flex;gap:14px;flex-wrap:wrap;margin-top:12px;font-size:12px;color:var(--muted)}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend i{width:12px;height:12px;border-radius:3px;display:inline-block}

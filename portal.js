@@ -636,6 +636,14 @@ function initCompliance() {
   if (!$("i-to").value) { $("i-to").value = today; $("i-from").value = addDays(today, -29); }
   if (!$("s-n").value) $("s-n").value = S.workers.filter((w) => w.status === "active").length || 1;
 }
+const integrityText = (c) => {
+  if (c == null) return "revisión completa";
+  if (typeof c !== "object") return `${c} registros revisados`;
+  const parts = [];
+  if (c.events != null) parts.push(`${c.events} registros de jornada`);
+  if (c.audit != null) parts.push(`${c.audit} entradas de auditoría`);
+  return (parts.join(" y ") || "revisión completa") + " revisados";
+};
 const LIGHT = { ok: ["Cumple", "A"], warn: ["Atender", "B"], bad: ["Riesgo", "C"], info: ["Pendiente", ""] };
 $("b-insp").onclick = async () => {
   const btn = $("b-insp"); btn.disabled = true; btn.textContent = "Revisando…";
@@ -695,7 +703,7 @@ $("b-insp").onclick = async () => {
       pend.length ? `Pendientes de respuesta: ${pend.length}.` : "Ninguna pendiente.", "Trazabilidad");
     const ir = (integ || [])[0];
     add("Integridad de la cadena de registros", ir ? (ir.ok ? "ok" : "bad") : "info",
-      ir ? `Última revisión automática: ${fDT(ir.run_at)} · ${ir.checked ?? ""} registros revisados · ${ir.ok ? "sin alteraciones" : "con hallazgos, revisa con soporte"}.` : "La revisión automática diaria aún no tiene resultados.", "Valor probatorio");
+      ir ? `Última revisión automática: ${fDT(ir.run_at)} · ${integrityText(ir.checked)} · ${ir.ok ? "sin alteraciones" : "con hallazgos, revisa con soporte"}.` : "La revisión automática diaria aún no tiene resultados.", "Valor probatorio");
 
     const score = checks.filter((x) => x.level !== "info");
     const pts = score.reduce((a, x) => a + (x.level === "ok" ? 1 : x.level === "warn" ? 0.5 : 0), 0) / (score.length || 1);
@@ -735,9 +743,11 @@ async function inspectionFolder() {
 $("b-sim").onclick = async () => {
   try {
     const n = Number($("s-weeks").value), today = localDate();
-    const from = addDays(mondayOf(today), -7 * n), to = addDays(mondayOf(today), -1); // semanas completas
+    const thisMonday = mondayOf(today);
+    const from = addDays(thisMonday, -7 * (n - 1)), to = today; // incluye la semana en curso
     const weeks = ((await rpc("weekly_summary", { p_from: from, p_to: to })) || []).filter((w) => Number(w.work_hours) > 0);
-    if (!weeks.length) { $("s-out").innerHTML = `<p class="muted" style="margin-top:12px">Aún no hay semanas completas con registros en ese periodo.</p>`; return; }
+    if (!weeks.length) { $("s-out").innerHTML = `<p class="muted" style="margin-top:12px">Aún no hay semanas con registros en ese periodo.</p>`; return; }
+    const partial = weeks.some((w) => w.week_start === thisMonday);
     const people = new Set(weeks.map((w) => w.worker_id)).size;
     const avg = weeks.reduce((a, w) => a + Number(w.work_hours), 0) / weeks.length;
     const sd = Number($("s-sd").value) || 0, proj = Number($("s-n").value) || people;
@@ -754,7 +764,7 @@ $("b-sim").onclick = async () => {
     const money = (x) => x == null ? "—" : x.toLocaleString("es-MX", { style: "currency", currency: "MXN", maximumFractionDigits: 0 });
     const base = rows[0].cost;
     $("s-out").innerHTML = `
-      <p class="small" style="margin-top:12px">Muestra: ${weeks.length} semanas de ${people} personas · promedio ${avg.toFixed(1)} h por semana.</p>
+      <p class="small" style="margin-top:12px">Muestra: ${weeks.length} semanas de ${people} personas · promedio ${avg.toFixed(1)} h por semana.${partial ? ` <span class="warn">Incluye la semana en curso, que aún no termina: el resultado real será mayor.</span>` : ""}${weeks.length < 4 * people ? ` <span class="muted">Con pocas semanas de datos el cálculo es solo ilustrativo.</span>` : ""}</p>
       <table class="grid"><thead><tr><th>Año</th><th class="num">Límite</th><th class="num">Semanas que lo pasan</th><th class="num">h arriba / persona / semana</th><th class="num">h arriba del tope de extra</th><th class="num">Costo anual estimado</th></tr></thead><tbody>
       ${rows.map((r) => `<tr><td><b>${r.y}</b></td><td class="num">${r.max} h</td><td class="num ${r.pct > 0.5 ? "red" : r.pct > 0 ? "amber" : ""}">${Math.round(r.pct * 100)}%</td>
         <td class="num">${r.avgOver.toFixed(1)}</td><td class="num ${r.avgBeyond > 0 ? "red" : ""}">${r.avgBeyond.toFixed(1)}</td>

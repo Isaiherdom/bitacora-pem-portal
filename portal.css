@@ -89,7 +89,7 @@ table.grid{width:100%;border-collapse:collapse;font-size:13px}
 .checks li{display:flex;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}
 .checks .ok{color:var(--green);font-weight:700} .checks .bad{color:var(--danger);font-weight:700} .checks .pend{color:var(--ocre);font-weight:700}
 dl.kv{display:grid;grid-template-columns:200px 1fr;gap:6px 14px;margin:10px 0}
-dl.kv dt{color:var(--muted);font-size:12px} dl.kv dd{margin:0;word-break:break-all}
+dl.kv dt{color:var(--muted);font-size:12px} dl.kv dd{margin:0;overflow-wrap:anywhere} dl.kv.mono dd,dl.kv dd.mono{word-break:break-all}
 .verdict{border-radius:10px;padding:12px 16px;font-weight:600;margin:6px 0 4px}
 .verdict.ok{background:#e3efe9;color:var(--green)} .verdict.bad{background:#fbe9e7;color:var(--danger)}
 .mono{font:12px ui-monospace,Menlo,Consolas,monospace}
@@ -124,3 +124,6 @@ dl.kv dt{color:var(--muted);font-size:12px} dl.kv dd{margin:0;word-break:break-a
 .mono.big{font-size:20px;letter-spacing:1px}
 #loc-alert{margin-top:16px}
 #loc-alert table{margin-top:10px}
+.two.eq{grid-template-columns:1fr}
+@media (max-width:1100px){.two.eq{grid-template-columns:1fr}}
+.verdict.sem-warn{background:#fbf1e3;color:#8a5a26;border-color:#efd9b8}

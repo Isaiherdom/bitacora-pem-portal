@@ -176,6 +176,7 @@ function tab(t) {
   if (t === "personal") loadPeople();
   if (t === "equipos") loadDevices();
   if (t === "correcciones") loadCorrections();
+  if (t === "cumplimiento") initCompliance();
   if (t === "accesos") loadUsers();
 }
 function fillSelects() {
@@ -627,6 +628,141 @@ async function loadLocationAlert() {
     box.classList.remove("hidden");
   } catch { /* sin permiso */ }
 }
+
+// ---------------- Cumplimiento: simulacro de inspección ----------------
+const LIMITS = [{ y: 2026, max: 48, cap: 9 }, { y: 2027, max: 46, cap: 9 }, { y: 2028, max: 44, cap: 10 }, { y: 2029, max: 42, cap: 11 }, { y: 2030, max: 40, cap: 12 }];
+function initCompliance() {
+  const today = localDate();
+  if (!$("i-to").value) { $("i-to").value = today; $("i-from").value = addDays(today, -29); }
+  if (!$("s-n").value) $("s-n").value = S.workers.filter((w) => w.status === "active").length || 1;
+}
+const LIGHT = { ok: ["Cumple", "A"], warn: ["Atender", "B"], bad: ["Riesgo", "C"], info: ["Pendiente", ""] };
+$("b-insp").onclick = async () => {
+  const btn = $("b-insp"); btn.disabled = true; btn.textContent = "Revisando…";
+  try {
+    const from = $("i-from").value, to = $("i-to").value;
+    const tFrom = new Date(from + "T00:00:00"), tTo = new Date(to + "T23:59:59.999");
+    const [all, days, weeks, corr, cov, integ] = await Promise.all([
+      rpc("events_export", { p_from: "2026-01-01T00:00:00Z", p_to: new Date().toISOString() }),
+      rpc("workdays", { p_from: from, p_to: to }),
+      rpc("weekly_summary", { p_from: mondayOf(from), p_to: to }),
+      rpc("correction_requests").catch(() => []),
+      rpc("location_coverage", { p_from: tFrom.toISOString(), p_to: tTo.toISOString() }).catch(() => []),
+      rpc("integrity_reports", { p_limit: 1 }).catch(() => []),
+    ]);
+    const active = S.workers.filter((w) => w.status === "active");
+    const ev = (all || []);
+    const inPeriod = ev.filter((e) => new Date(e.occurred_at) >= tFrom && new Date(e.occurred_at) <= tTo);
+    const has = (wid, type, pred = () => true) => ev.some((e) => e.worker_id === wid && e.type_code === type && pred(e));
+    const nm = (w) => name(w.id, w.employee_number);
+    const list = (ws) => ws.length ? ws.slice(0, 8).map(nm).join(", ") + (ws.length > 8 ? ` y ${ws.length - 8} más` : "") : "";
+    const checks = [];
+    const add = (title, level, detail, law) => checks.push({ title, level, detail, law });
+
+    const noReg = active.filter((w) => !inPeriod.some((e) => e.worker_id === w.id && e.type_code === "fp.jornada.status"));
+    add("Registro electrónico de inicio y fin de jornada", noReg.length === 0 ? "ok" : noReg.length <= Math.max(1, active.length * 0.1) ? "warn" : "bad",
+      noReg.length ? `${noReg.length} de ${active.length} sin registros en el periodo: ${list(noReg)}. Si estuvieron de vacaciones o incapacidad, documéntalo.` : `Las ${active.length} personas activas tienen registros en el periodo.`, "LFT art. 132 fr. XXXIV");
+    const noAgr = active.filter((w) => !has(w.id, "fp.admin.agreement", (e) => e.payload?.role === "worker"));
+    add("Convenio de registro electrónico aceptado por el trabajador", noAgr.length ? "bad" : "ok",
+      noAgr.length ? `Falta en ${noAgr.length}: ${list(noAgr)}. Sin convenio, el registro pierde fuerza como prueba plena.` : "Todos lo aceptaron en la app.", "LFT art. 132 fr. XXXIV");
+    add("Convenio firmado por la empresa (representante legal)", "info",
+      "Se firma una sola vez en papel o con e.firma y se archiva con el expediente. Confirma con RH que esté firmado y vigente.", "LFT art. 132 fr. XXXIV");
+    const noCons = active.filter((w) => !has(w.id, "fp.admin.consent"));
+    add("Aviso de privacidad aceptado", noCons.length ? "warn" : "ok",
+      noCons.length ? `Falta en ${noCons.length}: ${list(noCons)}.` : "Todos lo aceptaron en la app.", "LFPDPPP");
+    const open = (days || []).filter((d) => d.closure_status === "open" && d.work_date < localDate());
+    add("Jornadas cerradas y firmadas por el trabajador", open.length === 0 ? "ok" : open.length <= 5 ? "warn" : "bad",
+      open.length ? `Jornadas sin cierre del trabajador: ${open.length}. Recuerda a la cuadrilla «Cerrar mi día».` : "Todas las jornadas pasadas tienen cierre.", "Buena práctica probatoria");
+    const disp = (days || []).filter((d) => d.has_disputes);
+    add("Inconformidades del trabajador atendidas", disp.length ? "warn" : "ok",
+      disp.length ? `Días con inconformidad: ${disp.length}. RH debe revisarlas y, si procede, proponer una corrección.` : "Sin inconformidades en el periodo.", "LFT art. 784 (carga de la prueba)");
+    const over = (weeks || []).filter((w) => Number(w.work_hours) > Number(w.weekly_max_hours));
+    const overCap = (weeks || []).filter((w) => Number(w.work_hours) > Number(w.weekly_max_hours) + (LIMITS.find((l) => l.max === Number(w.weekly_max_hours))?.cap ?? 9));
+    add("Semanas dentro del límite legal", overCap.length ? "bad" : over.length ? "warn" : "ok",
+      overCap.length ? `Semanas que pasan el límite más el tiempo extra permitido: ${overCap.length}. Revisa la distribución de la jornada.`
+        : over.length ? `Semanas que pasan el límite semanal: ${over.length}; ese excedente debe estar autorizado y pagado como tiempo extra.` : "Ninguna semana pasa el límite.", "LFT arts. 61, 66 y 68");
+    const d12 = (days || []).filter((d) => d.work_minutes / 60 > 12);
+    add(`Días de más de 12 horas`, d12.length ? "warn" : "ok",
+      d12.length ? `Días: ${d12.length}. En operación 24/7 puede justificarse, pero conviene tenerlo documentado (orden de llamado o emergencia).` : "Ninguno en el periodo.", "LFT arts. 65 y 66");
+    const tot = (cov || []).reduce((a, r) => a + r.total, 0), sin = (cov || []).reduce((a, r) => a + r.without, 0);
+    add("Ubicación en cada registro", !tot ? "info" : sin / tot <= 0.05 ? "ok" : sin / tot <= 0.25 ? "warn" : "bad",
+      tot ? `${sin} de ${tot} registros sin ubicación (${Math.round(sin / tot * 100)}%). Desde la v0.3.4 cada uno guarda el motivo.` : "Sin registros en el periodo.", "Valor probatorio");
+    const c = inPeriod.filter((e) => e.confidence === "C").length;
+    add("Hora verificada (no depende del reloj del teléfono)", !inPeriod.length ? "info" : c === 0 ? "ok" : c / inPeriod.length < 0.05 ? "warn" : "bad",
+      inPeriod.length ? `${inPeriod.length - c} de ${inPeriod.length} con hora verificada (A o B).` : "Sin registros.", "Valor probatorio");
+    const pend = (corr || []).filter((x) => x.state === "pending");
+    add("Correcciones con respuesta del trabajador", pend.length ? "warn" : "ok",
+      pend.length ? `Pendientes de respuesta: ${pend.length}.` : "Ninguna pendiente.", "Trazabilidad");
+    const ir = (integ || [])[0];
+    add("Integridad de la cadena de registros", ir ? (ir.ok ? "ok" : "bad") : "info",
+      ir ? `Última revisión automática: ${fDT(ir.run_at)} · ${ir.checked ?? ""} registros revisados · ${ir.ok ? "sin alteraciones" : "con hallazgos, revisa con soporte"}.` : "La revisión automática diaria aún no tiene resultados.", "Valor probatorio");
+
+    const score = checks.filter((x) => x.level !== "info");
+    const pts = score.reduce((a, x) => a + (x.level === "ok" ? 1 : x.level === "warn" ? 0.5 : 0), 0) / (score.length || 1);
+    const overall = pts >= 0.9 ? "ok" : pts >= 0.6 ? "warn" : "bad";
+    S.lastInspection = { from, to, checks, pts, overall };
+    $("i-out").innerHTML = `
+      <div class="verdict ${overall === "bad" ? "bad" : "ok"} sem-${overall}" style="margin-top:12px">Resultado: <b>${Math.round(pts * 100)}%</b> · ${overall === "ok" ? "Listo para una inspección" : overall === "warn" ? "Atender los puntos en amarillo antes de una inspección" : "Riesgo: corregir los puntos en rojo"}</div>
+      <table class="grid" style="margin-top:10px"><tbody>${checks.map((x) => `<tr><td><span class="pill ${LIGHT[x.level][1]}">${LIGHT[x.level][0]}</span></td>
+        <td><b>${esc(x.title)}</b><div class="small">${esc(x.detail)}</div><div class="muted small">${esc(x.law)}</div></td></tr>`).join("")}</tbody></table>
+      <div class="row gap" style="margin-top:12px"><button class="btn primary" id="b-insp-print">Carpeta del inspector (imprimir o PDF)</button></div>`;
+    $("b-insp-print").onclick = () => inspectionFolder();
+  } catch (e) { toast(e.message); }
+  finally { btn.disabled = false; btn.textContent = "Hacer simulacro"; }
+};
+async function inspectionFolder() {
+  const r = S.lastInspection; if (!r) return;
+  const body = JSON.stringify(r);
+  const digest = hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body)));
+  await rpc("log_export", { p_kind: "inspection", p_period: `${r.from}_${r.to}`, p_sha256: digest, p_rows: r.checks.length }).catch(() => null);
+  $("m-body").innerHTML = `
+    <div class="cons-head"><img src="assets/pem-blanco-sin-descriptor.png" alt="PEM"><div><b>Carpeta del inspector · Registro electrónico de jornada</b><span>${esc(S.me.tenant?.name || "")} · periodo ${esc(r.from)} a ${esc(r.to)}</span></div></div>
+    <div class="verdict ${r.overall === "bad" ? "bad" : "ok"}">Autoevaluación: ${Math.round(r.pts * 100)}%</div>
+    <dl class="kv">
+      <dt>Sistema</dt><dd>Bitácora PEM: registro electrónico de inicio y fin de jornada desde el teléfono del trabajador o la tablet de cuadrilla, con firma digital del dispositivo, hora verificada y ubicación al momento del registro.</dd>
+      <dt>Fundamento</dt><dd>LFT art. 132 fr. XXXIV (DOF 1-may-2026); límites de jornada de los arts. 61 y 66, con la reducción gradual a 40 horas (46 h en 2027).</dd>
+      <dt>Cómo verificar un registro</dt><dd>Desde el portal se emite la constancia individual de cualquier registro, con la huella SHA-256, la firma ECDSA del dispositivo y su encadenamiento.</dd>
+      <dt>Expedientes mensuales</dt><dd>Se generan desde «Jornadas → Expediente del mes»; la huella de cada archivo queda en la bitácora de auditoría.</dd>
+    </dl>
+    <h3>Puntos revisados</h3>
+    <table class="grid"><tbody>${r.checks.map((x) => `<tr><td>${LIGHT[x.level][0]}</td><td><b>${esc(x.title)}</b><div class="small">${esc(x.detail)}</div><div class="muted small">${esc(x.law)}</div></td></tr>`).join("")}</tbody></table>
+    <p class="note">Generado ${esc(fFull(new Date()))} por ${esc(S.me.tenant_user?.display_name || "")}. Huella SHA-256 de esta revisión: <span class="mono">${digest}</span>. Autoevaluación interna; no sustituye la opinión de un abogado laboral.</p>
+    <div class="row gap no-print" style="margin-top:14px"><button class="btn primary" onclick="window.print()">Imprimir o guardar PDF</button></div>`;
+  $("modal").classList.remove("hidden");
+}
+
+// ---------------- Cumplimiento: simulador 2027–2030 ----------------
+$("b-sim").onclick = async () => {
+  try {
+    const n = Number($("s-weeks").value), today = localDate();
+    const from = addDays(mondayOf(today), -7 * n), to = addDays(mondayOf(today), -1); // semanas completas
+    const weeks = ((await rpc("weekly_summary", { p_from: from, p_to: to })) || []).filter((w) => Number(w.work_hours) > 0);
+    if (!weeks.length) { $("s-out").innerHTML = `<p class="muted" style="margin-top:12px">Aún no hay semanas completas con registros en ese periodo.</p>`; return; }
+    const people = new Set(weeks.map((w) => w.worker_id)).size;
+    const avg = weeks.reduce((a, w) => a + Number(w.work_hours), 0) / weeks.length;
+    const sd = Number($("s-sd").value) || 0, proj = Number($("s-n").value) || people;
+    const hourly = sd / 8;
+    const rows = LIMITS.map((L) => {
+      const over = weeks.map((w) => Math.max(0, Number(w.work_hours) - L.max));
+      const beyond = weeks.map((w) => Math.max(0, Number(w.work_hours) - L.max - L.cap));
+      const avgOver = over.reduce((a, x) => a + x, 0) / weeks.length;
+      const avgBeyond = beyond.reduce((a, x) => a + x, 0) / weeks.length;
+      const pct = weeks.filter((w) => Number(w.work_hours) > L.max).length / weeks.length;
+      const cost = hourly ? avgOver * 2 * hourly * 52 * proj : null; // estimado a tarifa doble
+      return { ...L, avgOver, avgBeyond, pct, cost };
+    });
+    const money = (x) => x == null ? "—" : x.toLocaleString("es-MX", { style: "currency", currency: "MXN", maximumFractionDigits: 0 });
+    const base = rows[0].cost;
+    $("s-out").innerHTML = `
+      <p class="small" style="margin-top:12px">Muestra: ${weeks.length} semanas de ${people} personas · promedio ${avg.toFixed(1)} h por semana.</p>
+      <table class="grid"><thead><tr><th>Año</th><th class="num">Límite</th><th class="num">Semanas que lo pasan</th><th class="num">h arriba / persona / semana</th><th class="num">h arriba del tope de extra</th><th class="num">Costo anual estimado</th></tr></thead><tbody>
+      ${rows.map((r) => `<tr><td><b>${r.y}</b></td><td class="num">${r.max} h</td><td class="num ${r.pct > 0.5 ? "red" : r.pct > 0 ? "amber" : ""}">${Math.round(r.pct * 100)}%</td>
+        <td class="num">${r.avgOver.toFixed(1)}</td><td class="num ${r.avgBeyond > 0 ? "red" : ""}">${r.avgBeyond.toFixed(1)}</td>
+        <td class="num">${money(r.cost)}${r.cost != null && base != null && r.y > 2026 ? `<div class="muted small">+${money(r.cost - base)} vs 2026</div>` : ""}</td></tr>`).join("")}
+      </tbody></table>
+      <p class="note">«Arriba del tope de extra» son horas que ya no podrían cubrirse como tiempo extra (tope semanal de ${LIMITS.map((l) => l.cap).join("/")} h): requieren más personal o rotación. ${hourly ? `Costo estimado a tarifa doble (${money(hourly)} por hora × 2), proyectado a ${proj} personas y 52 semanas.` : "Captura el salario diario promedio para estimar el costo."} Es un cálculo informativo; la clasificación y el pago los define RH cuando se configure el esquema de jornada (p. ej. 4x3).</p>`;
+  } catch (e) { toast(e.message); }
+};
 
 // ---------------- Correcciones ----------------
 const toLocalInput = (d) => {

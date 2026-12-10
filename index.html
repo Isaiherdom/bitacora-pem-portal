@@ -49,6 +49,7 @@
       <button data-tab="jornadas">Jornadas</button>
       <button data-tab="persona">Por persona</button>
       <button data-tab="correcciones">Correcciones <span class="badge hidden" id="corr-badge"></span></button>
+      <button data-tab="cumplimiento">Cumplimiento</button>
       <button data-tab="personal">Personal</button>
       <button data-tab="equipos">Dispositivos</button>
       <button data-tab="accesos">Accesos</button>
@@ -111,6 +112,36 @@
       </div>
       <div class="panel"><table class="grid" id="k-table"></table></div>
       <p class="note">Para proponer una corrección: en <b>Por persona</b>, usa «Corregir» en el registro equivocado o «Agregar registro olvidado».</p>
+    </section>
+
+    <!-- Cumplimiento -->
+    <section id="t-cumplimiento" class="tab hidden">
+      <div class="row between wrap">
+        <div><h1>Cumplimiento</h1><p class="muted">Revisa la empresa como lo haría un inspector de la STPS y estima el efecto de la reducción a 40 horas.</p></div>
+      </div>
+      <div class="two eq">
+        <div class="panel pad">
+          <h3>Simulacro de inspección STPS</h3>
+          <p class="muted small">Revisa el registro electrónico de jornada (LFT art. 132 fr. XXXIV) con los datos de Bitácora PEM y genera la carpeta para el inspector.</p>
+          <div class="row gap wrap">
+            <label class="inline">Del <input type="date" id="i-from"></label>
+            <label class="inline">al <input type="date" id="i-to"></label>
+            <button class="btn primary" id="b-insp">Hacer simulacro</button>
+          </div>
+          <div id="i-out"></div>
+        </div>
+        <div class="panel pad">
+          <h3>Simulador de la reducción a 40 horas</h3>
+          <p class="muted small">Con las horas reales registradas, estima cuántas horas quedarían arriba del límite legal en 2027, 2028, 2029 y 2030. Es informativo: la clasificación y el pago de horas los define Recursos Humanos.</p>
+          <div class="row gap wrap">
+            <label class="inline">Semanas a analizar <select id="s-weeks"><option>4</option><option selected>8</option><option>12</option><option>26</option></select></label>
+            <label class="inline">Salario diario promedio $ <input type="number" id="s-sd" min="0" step="10" placeholder="ej. 600" style="width:110px"></label>
+            <label class="inline">Personas a proyectar <input type="number" id="s-n" min="1" step="1" style="width:80px"></label>
+            <button class="btn primary" id="b-sim">Calcular</button>
+          </div>
+          <div id="s-out"></div>
+        </div>
+      </div>
     </section>
 
     <!-- Personal -->

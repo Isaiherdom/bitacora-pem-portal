@@ -13,7 +13,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icono-180.png">
 <link rel="apple-touch-icon" href="icono-180.png">
-<link rel="stylesheet" href="registro.css?v=1.1">
+<link rel="stylesheet" href="registro.css?v=1.2">
 </head>
 <body>
 <header class="top">
@@ -109,13 +109,32 @@
       <h3>Registros de hoy</h3>
       <ul id="today" class="list"></ul>
     </div>
+    <div class="card">
+      <h3>Tus registros</h3>
+      <div class="row">
+        <button class="btn" id="b-records">Descargar mis registros (PDF)</button>
+        <button class="btn" id="b-report">Reportar un problema</button>
+      </div>
+      <details class="help">
+        <summary>Qué hace y qué no hace este registro</summary>
+        <ul>
+          <li>✓ Guarda la hora y la ubicación solo en el momento en que tú registras.</li>
+          <li>✓ Tú ves las mismas horas que RH y puedes decir «No estoy de acuerdo».</li>
+          <li>✓ Nadie cambia tus registros sin tu aceptación; las correcciones no borran el original.</li>
+          <li>✗ No te sigue durante el día ni fuera de tu jornada.</li>
+          <li>✗ No pide selfies ni reconocimiento facial.</li>
+          <li>✗ No lee nada más de tu computadora o teléfono.</li>
+          <li>✗ El PIN solo protege este navegador; nunca te bloqueará el registro por una contraseña vencida.</li>
+        </ul>
+      </details>
+    </div>
     <p class="foot" id="sync"></p>
   </section>
 
   <!-- Terminar jornada -->
   <section id="v-close" class="card hidden">
     <h2>Terminar jornada</h2>
-    <p>Hoy llevas <b id="x-work"></b> de jornada y <b id="x-rest"></b> de descanso, según los registros de este equipo.</p>
+    <p><span id="x-when">Hoy llevas</span> <b id="x-work"></b> de jornada y <b id="x-rest"></b> de descanso, según los registros de este equipo.</p>
     <label class="check"><input type="checkbox" id="x-dispute"> No estoy de acuerdo con estas horas</label>
     <label id="x-why" class="hidden">¿Por qué?<textarea id="x-comment" rows="3" maxlength="500"></textarea></label>
     <div class="row">
@@ -134,6 +153,6 @@
 </main>
 
 <div id="toast" class="toast hidden"></div>
-<script src="registro.js?v=1.1"></script>
+<script src="registro.js?v=1.2"></script>
 </body>
 </html>

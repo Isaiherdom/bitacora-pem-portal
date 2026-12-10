@@ -5,7 +5,7 @@
 'use strict';
 
 const API = 'https://anfsktczoycjpalgwgec.supabase.co/functions/v1';
-const VERSION = 'web-1.1';
+const VERSION = 'web-1.2';
 const TZ = 'America/Mexico_City';
 
 // Mismos textos y versiones que la app (sus huellas deben coincidir).
@@ -233,6 +233,21 @@ function today() {
   });
   return { work, rest, travel };
 }
+// Jornada abierta completa: desde la primera situación después del último fin de jornada.
+// Un turno nocturno se cierra entero y se fecha el día en que empezó.
+function shift() {
+  const list = changes(); const now = new Date();
+  let from = -1;
+  list.forEach((c, i) => { if (c.status === 'FUERA') from = -1; else if (from < 0) from = i; });
+  if (from < 0) return null;
+  let work = 0, rest = 0, travel = 0;
+  for (let i = from; i < list.length; i++) {
+    const c = list[i]; const end = i + 1 < list.length ? list[i + 1].at : now;
+    const m = Math.max(0, (end - c.at) / 60000);
+    if (WORKING.has(c.status)) work += m; else if (RESTING.has(c.status)) rest += m; else if (c.status === 'TRASLADO') travel += m;
+  }
+  return { start: list[from].at, work, rest, travel };
+}
 function current() {
   const w = ((S.reference && S.reference.workers) || []).find((x) => x.id === S.worker_id) || {};
   const localAt = S.status_at ? new Date(S.status_at) : null;
@@ -289,7 +304,7 @@ function renderHome() {
   $('b-end').classList.toggle('hidden', !inDay);
   const day = localDate(new Date());
   const items = S.outbox.filter((e) => localDate(new Date(e.at)) === day && (e.type === 'fp.jornada.status' || e.type === 'fp.jornada.close'));
-  $('today').innerHTML = items.length ? items.map((e) => `<li><span>${e.type === 'fp.jornada.close' ? 'Cierre del día firmado' : e.payload.reason === 'fin_de_jornada' ? 'Fin de jornada' : (STATUS[e.payload.status] || e.payload.status)}${e.loc ? '' : ' · sin ubicación'}</span><span class="t">${fmtTime(e.at)}${e.sent ? '' : ' · por enviar'}</span></li>`).join('')
+  $('today').innerHTML = items.length ? items.map((e) => `<li><span>${e.type === 'fp.jornada.close' ? 'Cierre de jornada firmado' : e.payload.reason === 'fin_de_jornada' ? 'Fin de jornada' : (STATUS[e.payload.status] || e.payload.status)}${e.loc ? '' : ' · sin ubicación'}</span><span class="t">${fmtTime(e.at)}${e.sent ? ' · <b class="okmark">Recibido ✓</b>' : ' · <b class="pendmark">Por enviar</b>'}</span></li>`).join('')
     : '<li><span class="muted">Sin registros en este navegador hoy.</span></li>';
   const n = pendingCorrections().length;
   $('corr-banner').textContent = n === 1 ? 'RH propone 1 corrección a tus registros. Revísala.' : `RH propone ${n} correcciones a tus registros. Revísalas.`;
@@ -352,7 +367,12 @@ $('b-other').onclick = () => busy($('b-other'), async () => {
   $('s-other').value = ''; toast(`Registrado: ${STATUS[to]}`); route(); sync();
 });
 $('b-end').onclick = () => {
-  const t = today(); $('x-work').textContent = hm(t.work); $('x-rest').textContent = hm(t.rest);
+  const t = shift() || { ...today(), start: new Date() };
+  $('x-work').textContent = hm(t.work); $('x-rest').textContent = hm(t.rest);
+  const crosses = localDate(t.start) !== localDate(new Date());
+  $('x-when').textContent = crosses
+    ? `Desde el ${t.start.toLocaleString('es-MX', { timeZone: TZ, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} (tu jornada cruzó la medianoche y se cierra completa), llevas`
+    : 'Hoy llevas';
   $('x-dispute').checked = false; $('x-why').classList.add('hidden'); $('x-comment').value = ''; $('x-err').textContent = '';
   screen = 'close'; route();
 };
@@ -361,16 +381,43 @@ $('b-close-cancel').onclick = () => { screen = null; route(); };
 $('b-close-ok').onclick = () => busy($('b-close-ok'), async () => {
   const dispute = $('x-dispute').checked; const comment = $('x-comment').value.trim();
   if (dispute && comment.length < 3) { $('x-err').textContent = 'Escribe por qué no estás de acuerdo.'; return; }
-  const t = today();
+  const t = shift() || { ...today(), start: new Date() };
   await record('fp.jornada.status', { status: 'DESCANSO_FUERA', reason: 'fin_de_jornada' }, { newStatus: 'FUERA' });
   const closeId = await record('fp.jornada.close', {
-    work_date: localDate(new Date()), role: 'worker',
+    work_date: localDate(t.start), role: 'worker',
     summary: { work_minutes: Math.round(t.work), rest_minutes: Math.round(t.rest), travel_minutes: Math.round(t.travel), app_version: VERSION },
   });
   if (dispute) await record('fp.jornada.ack', { target_event_id: closeId, response: 'dispute', comment });
   screen = null; toast('Jornada terminada'); route(); sync();
 });
 $('corr-banner').onclick = () => { screen = 'corr'; route(); };
+
+// «Mis registros»: el servidor arma el PDF firmado con los últimos 90 días.
+$('b-records').onclick = () => busy($('b-records'), async () => {
+  const request = { device_id: S.device_id, worker_id: S.worker_id, days: 90, requested_at: new Date().toISOString() };
+  const body = JSON.stringify({ request, signature: await sign(canonicalize(request)) });
+  let r;
+  try { r = await fetch(`${API}/worker-records`, { method: 'POST', headers: { 'content-type': 'application/json' }, body }); }
+  catch { throw { code: 'sin conexión' }; }
+  if (!r.ok) { let d = {}; try { d = await r.json(); } catch { /* */ } throw { code: d.error || `http_${r.status}` }; }
+  const url = URL.createObjectURL(await r.blob());
+  const a = document.createElement('a'); a.href = url; a.download = 'Mis registros.pdf';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  toast('Descargado: Mis registros.pdf');
+});
+$('b-report').onclick = () => busy($('b-report'), async () => {
+  const message = (prompt('Cuéntanos qué pasó. Se envía a RH con los datos técnicos de este navegador.') || '').trim();
+  if (message.length < 3) return;
+  const request = {
+    device_id: S.device_id, worker_id: S.worker_id, message: message.slice(0, 2000), requested_at: new Date().toISOString(),
+    diagnostics: { app_version: VERSION, browser: navigator.userAgent.slice(0, 200), seq: S.seq, pending: S.outbox.filter((e) => !e.sent).length,
+      last_error: lastSyncError ? String(lastSyncError).slice(0, 300) : null, location_issue: locationIssue || null },
+  };
+  try { await post('report-problem', { request, signature: await sign(canonicalize(request)) }); }
+  catch (e) { throw e && e.offline ? { code: 'sin conexión, intenta más tarde' } : e; }
+  toast('Reporte enviado a RH ✓');
+});
 $('rev-banner').onclick = async () => {
   const r = unreadReviews()[0]; if (!r) return;
   alert(`Respuesta de RH\n\n${r.note}\n\n${r.reviewed_by || 'RH'}${r.comment ? `\n\nTú dijiste: «${r.comment}»` : ''}${r.status === 'corrected' ? '\n\nRH también te envió una corrección para que la revises.' : ''}`);

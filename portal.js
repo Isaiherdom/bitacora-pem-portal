@@ -586,8 +586,38 @@ async function loadUsage() {
     $("usage").classList.remove("hidden");
   } catch { /* sin permiso: no se muestra */ }
 }
+// ---------------- Problemas reportados desde la app o el registro web ----------------
+async function loadProblems() {
+  const box = $("problems");
+  try {
+    const rows = (await rpc("problem_reports", { p_status: "open" })) || [];
+    if (!rows.length) { box.classList.add("hidden"); return; }
+    box.innerHTML = `<h3>Problemas reportados por el personal · ${rows.length} abierto${rows.length === 1 ? "" : "s"}</h3>
+      <p class="muted small">Llegan desde «Reportar un problema» en la app o el registro web, con los datos técnicos del equipo. Atiéndelos y ciérralos con la solución que diste.</p>
+      <table class="grid"><thead><tr><th>Cuándo</th><th>Quién</th><th>Qué pasó</th><th>Equipo</th><th></th></tr></thead><tbody>` +
+      rows.map((r) => {
+        const w = S.workers.find((x) => x.id === r.worker_id) || {};
+        const dg = r.diagnostics || {};
+        const tech = [dg.app_version && `v${dg.app_version}`, dg.pending ? `${dg.pending} por enviar` : "",
+          dg.last_error && `error: ${dg.last_error}`, dg.location_issue && `ubicación: ${LOC_WHY[dg.location_issue] || dg.location_issue}`]
+          .filter(Boolean).join(" · ");
+        return `<tr><td>${esc(fDT(r.created_at))}</td><td><b>${esc(r.worker_id ? name(r.worker_id, w.employee_number) : "—")}</b></td>
+          <td>${esc(r.message)}${tech ? `<div class="muted small">${esc(tech)}</div>` : ""}</td>
+          <td class="small">${esc(r.device_model || "")}${r.platform === "web" ? " · Registro web" : r.device_mode === "kiosk" ? " · Tablet" : ""}</td>
+          <td><button class="btn sm" data-p="${r.id}">Cerrar</button></td></tr>`;
+      }).join("") + "</tbody></table>";
+    box.querySelectorAll("button[data-p]").forEach((b) => b.onclick = async () => {
+      const res = prompt("¿Qué se hizo para resolverlo? (queda en la bitácora)");
+      if (!res || res.trim().length < 3) return;
+      try { await rpc("close_problem", { p_id: b.dataset.p, p_resolution: res.trim() }); toast("Problema cerrado."); loadProblems(); }
+      catch (e) { toast(e.message); }
+    });
+    box.classList.remove("hidden");
+  } catch { box.classList.add("hidden"); /* sin permiso */ }
+}
 async function loadDevices() {
   loadUsage();
+  loadProblems();
   try {
     const rows = (await rpc("devices")) || [];
     const owner = (await rpc("live_status")).reduce((m, r) => (r.device_id && (m[r.device_id] = name(r.worker_id, r.employee_number)), m), {});

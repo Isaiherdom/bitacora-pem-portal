@@ -44,3 +44,11 @@ label.check input{width:auto;margin-top:4px}
 .toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--head);color:#fff;padding:12px 18px;border-radius:10px;font-size:15px;max-width:90%;box-shadow:0 4px 18px rgba(0,0,0,.2)}
 .corr p{font-size:15px}
 .banner.ok{background:#E6F2EC;color:#0E4533;cursor:pointer}
+
+/* 1.2 — confirmación por registro y ayuda */
+.okmark { color: #12573f; font-weight: 700; }
+.pendmark { color: #b5503e; font-weight: 700; }
+details.help { margin-top: 12px; }
+details.help summary { cursor: pointer; font-weight: 600; }
+details.help ul { margin: 8px 0 0; padding-left: 4px; list-style: none; }
+details.help li { margin: 6px 0; }

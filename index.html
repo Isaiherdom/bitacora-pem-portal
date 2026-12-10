@@ -36,7 +36,7 @@
       <p class="err" id="mfa-err"></p>
     </form>
   </div>
-  <p class="foot">Production Enhancement México · Registro electrónico de jornada</p>
+  <p class="foot">Production Enhancement México · Registro electrónico de jornada · v1.4</p>
 </section>
 
 <!-- ============ Portal ============ -->
@@ -48,8 +48,10 @@
       <button data-tab="vivo" class="on">En vivo</button>
       <button data-tab="jornadas">Jornadas</button>
       <button data-tab="persona">Por persona</button>
+      <button data-tab="correcciones">Correcciones <span class="badge hidden" id="corr-badge"></span></button>
       <button data-tab="personal">Personal</button>
       <button data-tab="equipos">Dispositivos</button>
+      <button data-tab="accesos">Accesos</button>
     </nav>
     <div class="who"><span id="who-name"></span><button class="btn ghost sm" id="b-logout">Salir</button></div>
   </header>
@@ -80,6 +82,7 @@
       <div class="panel"><table class="grid" id="j-table"></table></div>
       <div class="legend" id="j-legend"></div>
       <p class="note" id="j-note"></p>
+      <div class="panel pad hidden" id="loc-alert"></div>
     </section>
 
     <!-- Por persona -->
@@ -91,9 +94,23 @@
           <label class="inline">Del <input type="date" id="p-from"></label>
           <label class="inline">al <input type="date" id="p-to"></label>
           <button class="btn ghost" id="b-persona">Consultar</button>
+          <button class="btn primary" id="b-add-missing">Agregar registro olvidado</button>
         </div>
       </div>
       <div class="panel"><table class="grid" id="p-table"></table></div>
+    </section>
+
+    <!-- Correcciones -->
+    <section id="t-correcciones" class="tab hidden">
+      <div class="row between wrap">
+        <div><h1>Correcciones</h1><p class="muted">RH o el supervisor proponen; el trabajador acepta o rechaza en su teléfono o en la tablet. El registro original nunca se borra y solo una corrección aceptada cambia las horas.</p></div>
+        <div class="row gap">
+          <select id="k-filter"><option value="">Todas</option><option value="pending">Pendientes</option><option value="accepted">Aceptadas</option><option value="rejected">Rechazadas</option><option value="cancelled">Canceladas</option></select>
+          <button class="btn ghost" id="b-corr">Actualizar</button>
+        </div>
+      </div>
+      <div class="panel"><table class="grid" id="k-table"></table></div>
+      <p class="note">Para proponer una corrección: en <b>Por persona</b>, usa «Corregir» en el registro equivocado o «Agregar registro olvidado».</p>
     </section>
 
     <!-- Personal -->
@@ -116,6 +133,33 @@
           <p class="err" id="w-err"></p>
         </form>
         <div class="panel"><table class="grid" id="w-table"></table></div>
+      </div>
+    </section>
+
+    <!-- Accesos al portal -->
+    <section id="t-accesos" class="tab hidden">
+      <div class="row between wrap">
+        <div><h1>Accesos al portal</h1><p class="muted">Usuarios de RH, supervisores y auditores. Todos entran con verificación en dos pasos.</p></div>
+      </div>
+      <div class="two">
+        <form class="panel pad" id="f-user">
+          <h3>Nuevo acceso</h3>
+          <label>Nombre<input id="u-name" required maxlength="120"></label>
+          <label>Correo<input id="u-email" type="email" required maxlength="160" placeholder="nombre@pemoilgas.com"></label>
+          <label>Rol <select id="u-role">
+            <option value="hr_director">Recursos Humanos (todo el personal)</option>
+            <option value="field_supervisor">Supervisor de campo (consulta y propone correcciones)</option>
+            <option value="ops_director">Director de Operaciones (consulta y dispositivos)</option>
+            <option value="auditor">Auditor interno (solo consulta)</option>
+            <option value="legal">Legal (consulta y expedientes)</option>
+            <option value="client_auditor">Auditor del cliente (solo consulta de jornadas)</option>
+            <option value="tenant_admin">Administrador (todo, incluidos accesos)</option>
+          </select></label>
+          <button class="btn primary" type="submit">Crear acceso</button>
+          <p class="note">Se genera una contraseña temporal. Entrégala en persona o por un medio seguro; el usuario la cambia al entrar y activa su verificación en dos pasos.</p>
+          <p class="err" id="u-err"></p>
+        </form>
+        <div class="panel"><table class="grid" id="u-table"></table></div>
       </div>
     </section>
 

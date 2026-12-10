@@ -115,3 +115,12 @@ dl.kv dt{color:var(--muted);font-size:12px} dl.kv dd{margin:0;word-break:break-a
 .legend{display:flex;gap:14px;flex-wrap:wrap;margin-top:12px;font-size:12px;color:var(--muted)}
 .legend span{display:inline-flex;align-items:center;gap:6px}
 .legend i{width:12px;height:12px;border-radius:3px;display:inline-block}
+/* v1.4 */
+.nowrap{white-space:nowrap}
+.badge{display:inline-block;min-width:18px;padding:0 6px;border-radius:9px;background:var(--terra);color:#fff;font-size:11px;font-weight:700;line-height:18px;text-align:center;margin-left:4px}
+.stack{display:flex;flex-direction:column;gap:12px;margin-top:12px}
+.stack label{display:flex;flex-direction:column;gap:4px;font-weight:600;font-size:13px}
+.stack textarea,.stack select,.stack input{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px}
+.mono.big{font-size:20px;letter-spacing:1px}
+#loc-alert{margin-top:16px}
+#loc-alert table{margin-top:10px}

@@ -28,10 +28,15 @@ const statusTex = (s) => ({ green: "textura-verde.jpg", terra: "textura-terracot
 const CONF = { A: "Hora verificada con el servidor", B: "Hora por reloj interno del equipo", C: "Hora del teléfono (sin verificar)" };
 const TYPES = {
   "fp.jornada.status": "Cambio de situación", "fp.jornada.close": "Cierre de jornada",
-  "fp.jornada.ack": "Respuesta al cierre", "fp.ops.note": "Nota", "fp.admin.consent": "Aviso aceptado",
+  "fp.jornada.ack": "Respuesta del trabajador", "fp.ops.note": "Nota", "fp.admin.consent": "Aviso aceptado",
   "fp.admin.agreement": "Acuerdo de registro electrónico", "fp.emergency.declare": "Emergencia declarada",
   "fp.emergency.close": "Emergencia cerrada", "fp.ops.handover": "Entrega de turno", "fp.safety.observation": "Observación de seguridad",
+  "fp.admin.correction": "Corrección propuesta por RH",
 };
+const LOC_WHY = { gps_apagado: "GPS apagado en el teléfono", permiso_denegado: "La app no tiene permiso de ubicación",
+  sin_senal: "Sin señal de GPS al registrar", error: "Error del teléfono al leer la ubicación", sin_dato: "Versión anterior de la app (sin motivo)" };
+const CORR_ACTION = { void: "Anular", replace: "Cambiar", add: "Agregar olvidado" };
+const CORR_STATE = { pending: ["Pendiente", "B"], accepted: ["Aceptada", "A"], rejected: ["Rechazada", "C"], cancelled: ["Cancelada", ""] };
 
 // ---------------- Formatos ----------------
 const fmt = (d, o) => d ? new Intl.DateTimeFormat("es-MX", { timeZone: TZ, ...o }).format(new Date(d)) : "—";
@@ -142,7 +147,11 @@ async function enter() {
     fillSelects();
     $("nav").querySelector('[data-tab="equipos"]').classList.toggle("hidden", !can("devices.manage"));
     $("nav").querySelector('[data-tab="personal"]').classList.toggle("hidden", !can("people.manage"));
+    $("nav").querySelector('[data-tab="accesos"]').classList.toggle("hidden", !can("roles.manage"));
+    $("b-add-missing").classList.toggle("hidden", !can("labor.correct"));
     tab("vivo");
+    refreshCorrBadge();
+    await mustChangePassword();
   } catch (err) { show("v-login"); $("f-login").classList.remove("hidden"); $("f-mfa").classList.add("hidden"); $("l-err").textContent = err.message; await sb.auth.signOut(); }
 }
 
@@ -166,6 +175,8 @@ function tab(t) {
   if (t === "persona") loadPerson();
   if (t === "personal") loadPeople();
   if (t === "equipos") loadDevices();
+  if (t === "correcciones") loadCorrections();
+  if (t === "accesos") loadUsers();
 }
 function fillSelects() {
   const opts = S.workers.filter((w) => w.status === "active")
@@ -225,6 +236,7 @@ async function weekData() {
   return { from, to, days: days || [], weeks: weeks || [] };
 }
 async function loadWeek() {
+  loadLocationAlert();
   try {
     const { from, days, weeks } = await weekData();
     const dates = [...Array(7)].map((_, i) => addDays(from, i));
@@ -314,8 +326,11 @@ async function loadPerson() {
         <td>${esc(detail(r))}</td>
         <td><span class="pill ${r.confidence}" title="${esc(CONF[r.confidence])}">${r.confidence}</span></td>
         <td class="muted small">${esc(fDT(r.received_at))}</td>
-        <td><button class="btn ghost sm">Constancia</button></td></tr>`).join("") || `<tr><td colspan="6" class="empty">Sin registros en el periodo.</td></tr>`) + "</tbody>";
-    $("p-table").querySelectorAll("tr.click").forEach((r) => r.onclick = () => openProof(r.dataset.e));
+        <td class="nowrap"><button class="btn ghost sm">Constancia</button>${r.type_code === "fp.jornada.status" && can("labor.correct") ? ` <button class="btn ghost sm" data-fix="${r.event_id}">Corregir</button>` : ""}</td></tr>`).join("") || `<tr><td colspan="6" class="empty">Sin registros en el periodo.</td></tr>`) + "</tbody>";
+    $("p-table").querySelectorAll("tr.click").forEach((r) => r.onclick = (ev) => {
+      if (ev.target.dataset.fix) return openCorrection(w, rows.find((x) => x.event_id === ev.target.dataset.fix));
+      openProof(r.dataset.e);
+    });
   } catch (e) { toast(e.message); }
 }
 function detail(r) {
@@ -324,6 +339,10 @@ function detail(r) {
   if (r.type_code === "fp.jornada.close") { const s = p.summary || {}; return `Jornada ${p.work_date || ""}: ${h(s.work_minutes || 0)} h de jornada, ${h(s.rest_minutes || 0)} h de descanso`; }
   if (r.type_code === "fp.jornada.ack") return p.response === "dispute" ? `Inconformidad: ${p.comment || "(sin comentario)"}` : "De acuerdo";
   if (r.type_code === "fp.ops.note") return p.text || "";
+  if (r.type_code === "fp.admin.correction") {
+    const rp = p.replacement || {};
+    return `${CORR_ACTION[p.action] || p.action}: ${p.reason || ""}${rp.status ? ` → ${STATUS[rp.status] || rp.status} ${fDT(rp.occurred_at)}` : ""}`;
+  }
   return "";
 }
 
@@ -352,6 +371,15 @@ async function verifyEvidence(ev) {
   return { hashOk, sigOk, chainOk, c };
 }
 
+function locText(ev, c) {
+  const l = c.location || {};
+  if (ev.lat != null) {
+    const src = { gps: "GPS", red: "red celular/wifi", reciente: "última posición del teléfono" }[l.source];
+    return `${Number(ev.lat).toFixed(5)}, ${Number(ev.lon).toFixed(5)} (±${Math.round(ev.accuracy_m || 0)} m${src ? ", " + src : ""}) · <a href="https://www.google.com/maps?q=${ev.lat},${ev.lon}" target="_blank" rel="noopener">ver mapa</a>`;
+  }
+  if (l.unavailable) return `Sin ubicación — motivo registrado por el teléfono: ${esc(LOC_WHY[l.unavailable] || l.unavailable)}`;
+  return "No se tomó ubicación (registro de una versión anterior de la app)";
+}
 async function openProof(id) {
   $("m-body").innerHTML = `<p class="muted">Verificando el registro…</p>`; $("modal").classList.remove("hidden");
   try {
@@ -381,7 +409,7 @@ async function openProof(id) {
         <dt>Calidad de la hora</dt><dd><span class="pill ${ev.confidence}">${ev.confidence}</span> ${esc(CONF[ev.confidence])}</dd>
         <dt>Hora que marcaba el teléfono</dt><dd>${esc(fFull(ev.device_clock_at))}</dd>
         <dt>Recibido en el servidor</dt><dd>${esc(fFull(ev.received_at))}</dd>
-        <dt>Ubicación al registrar</dt><dd>${ev.lat != null ? `${ev.lat.toFixed(5)}, ${ev.lon.toFixed(5)} (±${Math.round(ev.accuracy_m || 0)} m)` : "No se tomó ubicación"}</dd>
+        <dt>Ubicación al registrar</dt><dd>${locText(ev, c)}</dd>
         <dt>Dispositivo</dt><dd>${esc(ev.device_model || "")} · ${ev.device_mode === "kiosk" ? "tablet de cuadrilla" : "teléfono personal"} · registro n.º ${esc(ev.seq)}</dd>
       </dl>
       ${photos.length ? `<h3>Fotografías de evidencia</h3><div class="photos">${photos.join("")}</div>` : ""}
@@ -403,9 +431,10 @@ async function openProof(id) {
       <div class="row gap no-print" style="margin-top:14px"><button class="btn primary" onclick="window.print()">Imprimir o guardar PDF</button></div>`;
   } catch (e) { $("m-body").innerHTML = `<p class="err">${esc(e.message)}</p>`; }
 }
-$("m-close").onclick = () => $("modal").classList.add("hidden");
-$("modal").onclick = (e) => { if (e.target.id === "modal") $("modal").classList.add("hidden"); };
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("modal").classList.add("hidden"); });
+const closeModal = () => { if (!$("modal").dataset.locked) $("modal").classList.add("hidden"); };
+$("m-close").onclick = closeModal;
+$("modal").onclick = (e) => { if (e.target.id === "modal") closeModal(); };
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModal(); });
 
 // ---------------- Personal ----------------
 const TYPE = { field: "Campo", office: "Oficina" };
@@ -479,6 +508,7 @@ $("b-exp").onclick = async () => {
       "Registro": TYPES[e.type_code] || e.type_code, "Detalle": detail({ type_code: e.type_code, payload: e.payload }),
       "Calidad de hora": e.confidence, "Recibido": dateTime(e.received_at),
       "Ubicación": e.lat != null ? `${Number(e.lat).toFixed(5)}, ${Number(e.lon).toFixed(5)}` : "",
+      "Motivo sin ubicación": e.lat != null ? "" : (LOC_WHY[e.loc_unavailable || "sin_dato"] || e.loc_unavailable),
       "Dispositivo": e.device_id, "N.º en el dispositivo": e.seq, "Huella SHA-256": e.hash, "ID del registro": e.event_id,
     }));
     const notas = [
@@ -575,6 +605,199 @@ async function loadDevices() {
       catch (e) { toast(e.message); }
     });
   } catch (e) { toast(e.message); }
+}
+
+// ---------------- Registros sin ubicación (alerta para RH) ----------------
+async function loadLocationAlert() {
+  try {
+    const to = new Date(), from = new Date(Date.now() - 30 * 86400000);
+    const rows = ((await rpc("location_coverage", { p_from: from.toISOString(), p_to: to.toISOString() })) || []).filter((r) => r.without > 0);
+    const box = $("loc-alert");
+    if (!rows.length) { box.classList.add("hidden"); return; }
+    box.innerHTML = `<h3>Registros sin ubicación · últimos 30 días</h3>
+      <p class="muted small">Desde la versión 0.3.4 cada registro guarda la ubicación o el motivo por el que no se pudo tomar. Pide a quien tenga varios que encienda el GPS y dé permiso a la app.</p>
+      <table class="grid"><thead><tr><th>Trabajador</th><th class="num">Sin ubicación</th><th class="num">De</th><th>Motivos</th></tr></thead><tbody>` +
+      rows.map((r) => {
+        const w = S.workers.find((x) => x.id === r.worker_id) || {};
+        const pct = r.without / r.total;
+        return `<tr><td><b>${esc(name(r.worker_id, w.employee_number))}</b></td>
+          <td class="num ${pct >= 0.3 ? "red" : pct > 0 ? "amber" : ""}">${r.without}</td><td class="num">${r.total}</td>
+          <td class="small">${Object.entries(r.reasons || {}).map(([k, n]) => `${esc(LOC_WHY[k] || k)}: ${n}`).join(" · ")}</td></tr>`;
+      }).join("") + "</tbody></table>";
+    box.classList.remove("hidden");
+  } catch { /* sin permiso */ }
+}
+
+// ---------------- Correcciones ----------------
+const toLocalInput = (d) => {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(d)).map((x) => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
+};
+// Hora capturada en la zona del inquilino → instante UTC
+function fromLocalInput(v) {
+  const guess = new Date(v + ":00Z");
+  const shown = new Date(toLocalInput(guess) + ":00Z");
+  return new Date(guess.getTime() - (shown - guess));
+}
+function openCorrection(workerId, row) {
+  const add = !row;
+  const opts = Object.entries(STATUS).filter(([k]) => k !== "FUERA" && k !== "DESCANSO_SEMANAL")
+    .map(([k, v]) => `<option value="${k}" ${row?.status === k ? "selected" : ""}>${esc(v)}</option>`).join("");
+  $("m-body").innerHTML = `
+    <h2>${add ? "Agregar registro olvidado" : "Corregir registro"}</h2>
+    <p class="muted">${esc(name(workerId, ""))}${add ? "" : ` · registro original: <b>${esc(STATUS[row.status] || row.status)}</b> el ${esc(fFull(row.occurred_at))}`}</p>
+    <form id="f-corr" class="stack">
+      ${add ? `<input type="hidden" id="x-action" value="add">` : `<label>Qué hacer
+        <select id="x-action"><option value="replace">Cambiar la hora o la situación</option><option value="void">Anular el registro (fue un error)</option></select></label>`}
+      <div id="x-new">
+        <label>Situación correcta <select id="x-status">${opts}</select></label>
+        <label>Fecha y hora correctas (${esc(TZ)}) <input type="datetime-local" id="x-at" required value="${row ? toLocalInput(row.occurred_at) : ""}"></label>
+      </div>
+      <label>Motivo (lo verá el trabajador y queda en la bitácora)<textarea id="x-reason" required minlength="5" maxlength="500" rows="3" placeholder="Ej.: olvidó registrar la entrada; el supervisor confirma que llegó a las 7:00"></textarea></label>
+      <div class="row gap"><button class="btn primary" type="submit">Enviar al trabajador</button><button class="btn ghost" type="button" id="x-cancel">Cancelar</button></div>
+      <p class="note">La corrección no cambia nada hasta que el trabajador la acepte en su teléfono o en la tablet. Si la rechaza, queda su inconformidad firmada.</p>
+      <p class="err" id="x-err"></p>
+    </form>`;
+  $("modal").classList.remove("hidden");
+  const sync = () => { const v = $("x-action").value === "void"; $("x-new").classList.toggle("hidden", v); $("x-at").required = !v; };
+  if (!add) $("x-action").onchange = sync;
+  $("x-cancel").onclick = () => $("modal").classList.add("hidden");
+  $("f-corr").addEventListener("submit", async (e) => {
+    e.preventDefault(); $("x-err").textContent = "";
+    const action = $("x-action").value;
+    try {
+      await rpc("request_correction", {
+        p_worker: workerId, p_action: action, p_reason: $("x-reason").value.trim(),
+        p_target_event: add ? null : row.event_id,
+        p_new_status: action === "void" ? null : $("x-status").value,
+        p_new_occurred_at: action === "void" ? null : fromLocalInput($("x-at").value).toISOString(),
+      });
+      $("modal").classList.add("hidden");
+      toast("Corrección enviada. El trabajador la verá al sincronizar su teléfono o la tablet.");
+      refreshCorrBadge();
+    } catch (err) { $("x-err").textContent = err.message; }
+  });
+}
+$("b-add-missing").onclick = () => { const w = $("p-worker").value; if (w) openCorrection(w, null); };
+
+async function refreshCorrBadge() {
+  try {
+    const n = ((await rpc("correction_requests")) || []).filter((c) => c.state === "pending").length;
+    $("corr-badge").textContent = n; $("corr-badge").classList.toggle("hidden", !n);
+  } catch { /* sin permiso */ }
+}
+$("b-corr").onclick = () => loadCorrections();
+$("k-filter").onchange = () => loadCorrections();
+async function loadCorrections() {
+  try {
+    const all = (await rpc("correction_requests")) || [];
+    const f = $("k-filter").value;
+    const rows = f ? all.filter((c) => c.state === f) : all;
+    $("corr-badge").textContent = all.filter((c) => c.state === "pending").length;
+    $("corr-badge").classList.toggle("hidden", !all.some((c) => c.state === "pending"));
+    $("k-table").innerHTML = `<thead><tr><th>Propuesta</th><th>Trabajador</th><th>Corrección</th><th>Motivo</th><th>Estado</th><th></th></tr></thead><tbody>` +
+      (rows.map((c) => {
+        const [st, cls] = CORR_STATE[c.state] || [c.state, ""];
+        const orig = c.target_status ? `${STATUS[c.target_status] || c.target_status} ${fDT(c.target_occurred_at)}` : "";
+        const nuevo = c.new_status ? `${STATUS[c.new_status] || c.new_status} ${fDT(c.new_occurred_at)}` : "";
+        const what = c.action === "void" ? `Anular: ${orig}` : c.action === "add" ? `Agregar: ${nuevo}` : `${orig} → ${nuevo}`;
+        return `<tr><td>${esc(fDT(c.requested_at))}<div class="muted small">${esc(c.requested_by || "")}</div></td>
+          <td><b>${esc(name(c.worker_id, ""))}</b></td><td>${esc(what)}</td><td class="small">${esc(c.reason)}</td>
+          <td><span class="pill ${cls}">${esc(st)}</span>${c.responded_at ? `<div class="muted small">${esc(fDT(c.responded_at))}</div>` : ""}
+            ${c.response_comment ? `<div class="small">“${esc(c.response_comment)}”</div>` : ""}</td>
+          <td class="nowrap">${c.state === "pending" && can("labor.correct") ? `<button class="btn ghost sm" data-cancel="${c.id}">Cancelar</button>` : ""}
+            ${c.correction_event_id ? `<button class="btn ghost sm" data-proof="${c.correction_event_id}">Constancia</button>` : ""}</td></tr>`;
+      }).join("") || `<tr><td colspan="6" class="empty">Sin correcciones.</td></tr>`) + "</tbody>";
+    $("k-table").querySelectorAll("button[data-cancel]").forEach((b) => b.onclick = async () => {
+      if (!confirm("¿Cancelar esta propuesta? Queda registrado en la bitácora.")) return;
+      try { await rpc("cancel_correction", { p_id: b.dataset.cancel }); toast("Propuesta cancelada."); loadCorrections(); }
+      catch (e) { toast(e.message); }
+    });
+    $("k-table").querySelectorAll("button[data-proof]").forEach((b) => b.onclick = () => openProof(b.dataset.proof));
+  } catch (e) { toast(e.message); }
+}
+
+// ---------------- Accesos al portal ----------------
+const ROLE_NAME = { tenant_admin: "Administrador", hr_director: "Recursos Humanos", ops_director: "Director de Operaciones",
+  regional_manager: "Gerente regional", field_supervisor: "Supervisor de campo", auditor: "Auditor interno",
+  client_auditor: "Auditor del cliente", legal: "Legal", employee: "Empleado" };
+async function callUsers(body) {
+  const { data, error } = await sb.functions.invoke("portal-users", { body });
+  if (error) {
+    let code = ""; try { code = (await error.context.json()).error; } catch { /* sin detalle */ }
+    throw new Error({ email_exists: "Ese correo ya tiene acceso.", forbidden: "No tienes permiso para administrar accesos.",
+      mfa_required: "Vuelve a entrar con tu verificación en dos pasos.", cannot_disable_self: "No puedes darte de baja a ti mismo.",
+      invalid_email: "Correo inválido.", invalid_name: "Escribe el nombre completo." }[code] || "No se pudo completar: " + (code || error.message));
+  }
+  return data;
+}
+function showTempPassword(email, pass) {
+  $("m-body").innerHTML = `
+    <h2>Contraseña temporal</h2>
+    <dl class="kv"><dt>Usuario</dt><dd>${esc(email)}</dd><dt>Contraseña temporal</dt><dd class="mono big">${esc(pass)}</dd>
+    <dt>Portal</dt><dd>${esc(location.origin + location.pathname)}</dd></dl>
+    <div class="verdict ok">Cópiala ahora: no se vuelve a mostrar. Al entrar, el usuario debe cambiarla y activar su verificación en dos pasos.</div>
+    <div class="row gap" style="margin-top:12px"><button class="btn primary" id="b-copy">Copiar</button></div>`;
+  $("modal").classList.remove("hidden");
+  $("b-copy").onclick = () => navigator.clipboard.writeText(pass).then(() => toast("Copiada."));
+}
+async function loadUsers() {
+  try {
+    const rows = (await rpc("portal_users")) || [];
+    $("u-table").innerHTML = `<thead><tr><th>Nombre</th><th>Rol</th><th>Dos pasos</th><th>Último acceso</th><th>Estado</th><th></th></tr></thead><tbody>` +
+      rows.map((u) => `<tr>
+        <td><b>${esc(u.display_name)}</b><div class="muted small">${esc(u.email || "")}</div></td>
+        <td>${esc((u.roles || []).map((r) => ROLE_NAME[r.code] || r.name).join(", ") || "—")}</td>
+        <td>${u.mfa ? `<span class="pill A">Activa</span>` : `<span class="pill B">Pendiente</span>`}</td>
+        <td>${esc(u.last_sign_in_at ? fDT(u.last_sign_in_at) : "Nunca")}</td>
+        <td>${u.status === "active" ? `<span class="pill A">Activo</span>` : `<span class="pill C">Baja</span>`}</td>
+        <td class="nowrap">${u.status === "active" && u.tenant_user_id !== S.me.tenant_user?.id ? `<button class="btn ghost sm" data-reset="${u.tenant_user_id}" data-mail="${esc(u.email)}">Nueva contraseña</button>
+          <button class="btn danger sm" data-off="${u.tenant_user_id}">Dar de baja</button>` : ""}</td></tr>`).join("") + "</tbody>";
+    $("u-table").querySelectorAll("button[data-reset]").forEach((b) => b.onclick = async () => {
+      if (!confirm("¿Generar una contraseña temporal nueva para este usuario?")) return;
+      try { const r = await callUsers({ action: "reset", tenant_user_id: b.dataset.reset }); showTempPassword(b.dataset.mail, r.temp_password); }
+      catch (e) { toast(e.message); }
+    });
+    $("u-table").querySelectorAll("button[data-off]").forEach((b) => b.onclick = async () => {
+      if (!confirm("¿Dar de baja este acceso? Ya no podrá entrar al portal. Queda en la bitácora.")) return;
+      try { await callUsers({ action: "disable", tenant_user_id: b.dataset.off }); toast("Acceso dado de baja."); loadUsers(); }
+      catch (e) { toast(e.message); }
+    });
+  } catch (e) { toast(e.message); }
+}
+$("f-user").addEventListener("submit", async (e) => {
+  e.preventDefault(); $("u-err").textContent = "";
+  const btn = e.submitter; if (btn) btn.disabled = true;
+  try {
+    const email = $("u-email").value.trim();
+    const r = await callUsers({ action: "create", email, display_name: $("u-name").value.trim(), role: $("u-role").value });
+    $("f-user").reset(); loadUsers(); showTempPassword(email, r.temp_password);
+  } catch (err) { $("u-err").textContent = err.message; }
+  finally { if (btn) btn.disabled = false; }
+});
+
+// Primer acceso con contraseña temporal: obliga a cambiarla.
+async function mustChangePassword() {
+  const { data: { user } } = await sb.auth.getUser();
+  if (!user?.user_metadata?.must_change_password) return;
+  $("m-body").innerHTML = `
+    <h2>Crea tu contraseña</h2>
+    <p class="muted">Entraste con una contraseña temporal. Crea una propia para continuar (mínimo 10 caracteres).</p>
+    <form id="f-pass" class="stack">
+      <label>Nueva contraseña<input type="password" id="np1" minlength="10" required autocomplete="new-password"></label>
+      <label>Repítela<input type="password" id="np2" minlength="10" required autocomplete="new-password"></label>
+      <button class="btn primary" type="submit">Guardar</button><p class="err" id="np-err"></p>
+    </form>`;
+  $("m-close").classList.add("hidden"); $("modal").dataset.locked = "1"; $("modal").classList.remove("hidden");
+  $("f-pass").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if ($("np1").value !== $("np2").value) { $("np-err").textContent = "No coinciden."; return; }
+    const { error } = await sb.auth.updateUser({ password: $("np1").value, data: { must_change_password: false } });
+    if (error) { $("np-err").textContent = /different|same/i.test(error.message) ? "Debe ser distinta de la temporal." : error.message; return; }
+    delete $("modal").dataset.locked; $("m-close").classList.remove("hidden"); $("modal").classList.add("hidden");
+    toast("Contraseña actualizada.");
+  });
 }
 
 sb.auth.onAuthStateChange((ev) => { if (ev === "SIGNED_OUT") show("v-login"); });

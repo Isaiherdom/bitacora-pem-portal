@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex, nofollow">
 <title>Bitácora PEM · Portal de RH</title>
 <link rel="icon" href="assets/pem-verde-sin-descriptor.png">
-<link rel="stylesheet" href="portal.css">
+<link rel="stylesheet" href="portal.css?v=1.6">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 </head>
@@ -36,7 +36,7 @@
       <p class="err" id="mfa-err"></p>
     </form>
   </div>
-  <p class="foot">Production Enhancement México · Registro electrónico de jornada · v1.4.2</p>
+  <p class="foot">Production Enhancement México · Registro electrónico de jornada · v1.6</p>
 </section>
 
 <!-- ============ Portal ============ -->
@@ -104,12 +104,16 @@
     <!-- Correcciones -->
     <section id="t-correcciones" class="tab hidden">
       <div class="row between wrap">
-        <div><h1>Correcciones</h1><p class="muted">RH o el supervisor proponen; el trabajador acepta o rechaza en su teléfono o en la tablet. El registro original nunca se borra y solo una corrección aceptada cambia las horas.</p></div>
+        <div><h1>Correcciones e inconformidades</h1><p class="muted">RH o el supervisor proponen; el trabajador acepta o rechaza en su teléfono o en la tablet. El registro original nunca se borra y solo una corrección aceptada cambia las horas.</p></div>
         <div class="row gap">
           <select id="k-filter"><option value="">Todas</option><option value="pending">Pendientes</option><option value="accepted">Aceptadas</option><option value="rejected">Rechazadas</option><option value="cancelled">Canceladas</option></select>
           <button class="btn ghost" id="b-corr">Actualizar</button>
         </div>
       </div>
+      <h3 class="sub">Inconformidades del personal</h3>
+      <p class="muted small">Cuando alguien marca «No estoy de acuerdo» al cerrar su día o al rechazar una corrección. RH responde con una nota y, si procede, propone una corrección. La respuesta le llega a su teléfono, tablet o registro web.</p>
+      <div class="panel"><table class="grid" id="dsp-table"></table></div>
+      <h3 class="sub">Correcciones propuestas</h3>
       <div class="panel"><table class="grid" id="k-table"></table></div>
       <p class="note">Para proponer una corrección: en <b>Por persona</b>, usa «Corregir» en el registro equivocado o «Agregar registro olvidado».</p>
     </section>
@@ -211,6 +215,7 @@
           <button class="btn primary" id="b-code">Generar código</button>
           <div id="c-out" class="code-out hidden"><div class="code" id="c-code"></div><p class="muted" id="c-exp"></p></div>
           <p class="err" id="c-err"></p>
+          <p class="note">Personal de oficina (computadora o iPhone): genera un código de «Teléfono personal» y que lo capture en <a href="registro/" target="_blank" rel="noopener">el registro web</a>.</p>
         </div>
         <div class="panel"><table class="grid" id="d-table"></table></div>
       </div>
@@ -227,7 +232,7 @@
 </div>
 
 <div id="toast" class="toast hidden"></div>
-<script src="config.js"></script>
-<script src="portal.js"></script>
+<script src="config.js?v=1.6"></script>
+<script src="portal.js?v=1.6"></script>
 </body>
 </html>

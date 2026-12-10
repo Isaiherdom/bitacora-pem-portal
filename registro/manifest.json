@@ -1,0 +1,14 @@
+{
+  "name": "Bitácora PEM · Registro de jornada",
+  "short_name": "Bitácora PEM",
+  "lang": "es-MX",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#F6F6F5",
+  "theme_color": "#2F3842",
+  "icons": [
+    {"src": "icono-180.png", "sizes": "180x180", "type": "image/png"},
+    {"src": "icono-512.png", "sizes": "512x512", "type": "image/png"}
+  ]
+}

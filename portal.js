@@ -175,7 +175,7 @@ function tab(t) {
   if (t === "persona") loadPerson();
   if (t === "personal") loadPeople();
   if (t === "equipos") loadDevices();
-  if (t === "correcciones") loadCorrections();
+  if (t === "correcciones") { loadCorrections(); loadDisputes(); }
   if (t === "cumplimiento") initCompliance();
   if (t === "accesos") loadUsers();
 }
@@ -564,7 +564,7 @@ $("b-code").onclick = async () => {
     clearInterval(codeTimer);
     const tick = () => {
       const s = Math.max(0, Math.round((new Date(r.expires_at) - Date.now()) / 1000));
-      $("c-exp").textContent = s ? `Captúralo en la app. Vence en ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}.` : "Código vencido. Genera otro.";
+      $("c-exp").textContent = s ? `Captúralo en la app${k ? "" : " o en el registro web"}. Vence en ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}.` : "Código vencido. Genera otro.";
       if (!s) clearInterval(codeTimer);
     };
     tick(); codeTimer = setInterval(tick, 1000);
@@ -593,7 +593,7 @@ async function loadDevices() {
     const owner = (await rpc("live_status")).reduce((m, r) => (r.device_id && (m[r.device_id] = name(r.worker_id, r.employee_number)), m), {});
     $("d-table").innerHTML = `<thead><tr><th>Equipo</th><th>Usado por</th><th>Estado</th><th>Registros</th><th>Último envío</th><th></th></tr></thead><tbody>` +
       (rows.map((d) => `<tr>
-        <td><b>${esc(d.model || d.platform || "Equipo")}</b><div class="muted small">${d.mode === "kiosk" ? "Tablet de cuadrilla" : "Teléfono personal"} · alta ${esc(fDT(d.enrolled_at))}</div></td>
+        <td><b>${esc(d.model || d.platform || "Equipo")}</b><div class="muted small">${d.mode === "kiosk" ? "Tablet de cuadrilla" : d.platform === "web" ? "Registro web" : "Teléfono personal"} · alta ${esc(fDT(d.enrolled_at))}${d.app_version ? ` · v${esc(String(d.app_version).replace(/^v/, ""))}` : ""}</div></td>
         <td>${esc(owner[d.id] || "—")}</td>
         <td>${d.status === "active" ? `<span class="pill A">Activo</span>` : `<span class="pill C">${esc(d.status === "revoked" ? "Dado de baja" : d.status)}</span>`}</td>
         <td class="num">${esc(d.last_seq ?? 0)}</td><td>${esc(ago(d.last_received_at))}</td>
@@ -681,9 +681,11 @@ $("b-insp").onclick = async () => {
     const open = (days || []).filter((d) => d.closure_status === "open" && d.work_date < localDate());
     add("Jornadas cerradas y firmadas por el trabajador", open.length === 0 ? "ok" : open.length <= 5 ? "warn" : "bad",
       open.length ? `Jornadas sin cierre del trabajador: ${open.length}. Recuerda a la cuadrilla «Cerrar mi día».` : "Todas las jornadas pasadas tienen cierre.", "Buena práctica probatoria");
-    const disp = (days || []).filter((d) => d.has_disputes);
-    add("Inconformidades del trabajador atendidas", disp.length ? "warn" : "ok",
-      disp.length ? `Días con inconformidad: ${disp.length}. RH debe revisarlas y, si procede, proponer una corrección.` : "Sin inconformidades en el periodo.", "LFT art. 784 (carga de la prueba)");
+    const dsp = ((await rpc("disputes", { p_from: tFrom.toISOString(), p_to: tTo.toISOString() }).catch(() => [])) || []);
+    const openDsp = dsp.filter((d) => !d.review_status);
+    add("Inconformidades del trabajador atendidas", openDsp.length ? "warn" : "ok",
+      openDsp.length ? `Sin responder: ${openDsp.length} de ${dsp.length}. RH las responde en «Correcciones e inconformidades».`
+        : dsp.length ? `Las ${dsp.length} inconformidades del periodo tienen respuesta de RH.` : "Sin inconformidades en el periodo.", "LFT art. 784 (carga de la prueba)");
     const over = (weeks || []).filter((w) => Number(w.work_hours) > Number(w.weekly_max_hours));
     const overCap = (weeks || []).filter((w) => Number(w.work_hours) > Number(w.weekly_max_hours) + (LIMITS.find((l) => l.max === Number(w.weekly_max_hours))?.cap ?? 9));
     add("Semanas dentro del límite legal", overCap.length ? "bad" : over.length ? "warn" : "ok",
@@ -829,9 +831,55 @@ $("b-add-missing").onclick = () => { const w = $("p-worker").value; if (w) openC
 
 async function refreshCorrBadge() {
   try {
-    const n = ((await rpc("correction_requests")) || []).filter((c) => c.state === "pending").length;
+    const [corr, dsp] = await Promise.all([
+      rpc("correction_requests").catch(() => []),
+      rpc("disputes", { p_from: new Date(Date.now() - 90 * 86400000).toISOString(), p_to: new Date().toISOString() }).catch(() => []),
+    ]);
+    const n = (corr || []).filter((c) => c.state === "pending").length + (dsp || []).filter((d) => !d.review_status).length;
     $("corr-badge").textContent = n; $("corr-badge").classList.toggle("hidden", !n);
   } catch { /* sin permiso */ }
+}
+
+// ---------------- Inconformidades ----------------
+async function loadDisputes() {
+  try {
+    const rows = (await rpc("disputes", { p_from: new Date(Date.now() - 90 * 86400000).toISOString(), p_to: new Date().toISOString() })) || [];
+    const about = (d) => d.target_type === "fp.jornada.close"
+      ? `Cierre del día ${esc(d.work_date || "")}${d.summary ? ` · ${((d.summary.work_minutes || 0) / 60).toFixed(1)} h de jornada` : ""}`
+      : d.target_type === "fp.admin.correction" ? `Rechazó una corrección${d.correction?.reason ? `: ${esc(d.correction.reason)}` : ""}`
+      : esc(TYPES[d.target_type] || d.target_type);
+    $("dsp-table").innerHTML = `<thead><tr><th>Fecha</th><th>Trabajador</th><th>Sobre</th><th>Lo que dijo</th><th>Respuesta de RH</th><th></th></tr></thead><tbody>` +
+      (rows.map((d) => `<tr><td class="nowrap">${esc(fDT(d.at))}</td><td><b>${esc(name(d.worker_id, ""))}</b></td><td class="small">${about(d)}</td>
+        <td class="small">“${esc(d.comment || "")}”</td>
+        <td class="small">${d.review_status ? `<span class="pill ${d.review_status === "corrected" ? "A" : ""}">${d.review_status === "corrected" ? "Corregida" : "Respondida"}</span> ${esc(d.review_note)}<div class="muted">${esc(d.reviewed_by || "")} · ${esc(fDT(d.reviewed_at))}</div>` : `<span class="pill B">Sin responder</span>`}</td>
+        <td class="nowrap">${!d.review_status && can("labor.correct") ? `<button class="btn primary sm" data-ack="${d.ack_id}" data-w="${d.worker_id}">Responder</button>` : ""}</td></tr>`).join("")
+      || `<tr><td colspan="6" class="empty">Sin inconformidades en los últimos 90 días.</td></tr>`) + "</tbody>";
+    $("dsp-table").querySelectorAll("button[data-ack]").forEach((b) => b.onclick = () => openDisputeReply(b.dataset.ack, b.dataset.w));
+  } catch (e) { toast(e.message); }
+}
+function openDisputeReply(ackId, workerId) {
+  $("m-body").innerHTML = `
+    <h2>Responder inconformidad</h2>
+    <p class="muted">${esc(name(workerId, ""))} verá esta respuesta en su teléfono, tablet o registro web.</p>
+    <form id="f-dsp" class="stack">
+      <label>Respuesta<textarea id="dsp-note" required minlength="5" maxlength="500" rows="4" placeholder="Ej.: Revisamos con tu supervisor; tienes razón, te enviamos una corrección para que la aceptes."></textarea></label>
+      <label class="check"><input type="checkbox" id="dsp-fix"> Además, proponer una corrección ahora</label>
+      <div class="row gap"><button class="btn primary" type="submit">Enviar respuesta</button><button class="btn ghost" type="button" id="dsp-cancel">Cancelar</button></div>
+      <p class="note">La respuesta queda en la bitácora de auditoría y cuenta como inconformidad atendida en el simulacro STPS.</p>
+      <p class="err" id="dsp-err"></p>
+    </form>`;
+  $("modal").classList.remove("hidden");
+  $("dsp-cancel").onclick = () => $("modal").classList.add("hidden");
+  $("f-dsp").addEventListener("submit", async (e) => {
+    e.preventDefault(); $("dsp-err").textContent = "";
+    try {
+      await rpc("review_dispute", { p_ack: ackId, p_note: $("dsp-note").value.trim(), p_correction: null });
+      const fix = $("dsp-fix").checked;
+      $("modal").classList.add("hidden"); toast("Respuesta enviada.");
+      loadDisputes(); refreshCorrBadge();
+      if (fix) openCorrection(workerId, null);
+    } catch (err) { $("dsp-err").textContent = err.message; }
+  });
 }
 $("b-corr").onclick = () => loadCorrections();
 $("k-filter").onchange = () => loadCorrections();

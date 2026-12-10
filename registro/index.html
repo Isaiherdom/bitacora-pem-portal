@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#2F3842">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Bitácora PEM">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Bitácora PEM · Registro de jornada</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icono-180.png">
+<link rel="apple-touch-icon" href="icono-180.png">
+<link rel="stylesheet" href="registro.css?v=1.1">
+</head>
+<body>
+<header class="top">
+  <img src="../assets/pem-blanco-sin-descriptor.png" alt="PEM">
+  <div><b id="hello">Bitácora PEM</b><span id="sub">Registro de jornada</span></div>
+</header>
+
+<main id="app">
+  <!-- Cargando -->
+  <section id="v-loading" class="card center"><p class="muted">Cargando…</p></section>
+
+  <!-- Navegador no compatible -->
+  <section id="v-unsupported" class="card hidden">
+    <h2>Este navegador no es compatible</h2>
+    <p>Usa Chrome, Edge o Safari actualizados. En iPhone, abre esta página en Safari.</p>
+  </section>
+
+  <!-- Alta del equipo -->
+  <section id="v-enroll" class="card hidden">
+    <h2>Dar de alta este navegador</h2>
+    <p class="muted">Recursos Humanos te da un código de 10 caracteres. Se captura una sola vez; después, este navegador registra tu jornada.</p>
+    <form id="f-enroll">
+      <label>Código de alta<input id="e-code" autocomplete="off" autocapitalize="characters" maxlength="14" required placeholder="ABCDE12345"></label>
+      <label>Crea un PIN de 6 dígitos para abrir tu registro<input id="e-pin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="new-password"></label>
+      <label>Repite el PIN<input id="e-pin2" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="new-password"></label>
+      <button class="btn primary" type="submit">Dar de alta</button>
+      <p class="err" id="e-err"></p>
+    </form>
+    <p class="note">Usa solo tu propia computadora o tu iPhone, nunca uno compartido. En iPhone, después agrega esta página a tu pantalla de inicio (Compartir → Agregar a inicio).</p>
+  </section>
+
+  <!-- PIN -->
+  <section id="v-pin" class="card hidden">
+    <h2>Escribe tu PIN</h2>
+    <form id="f-pin">
+      <input id="p-pin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="current-password" class="pin">
+      <button class="btn primary" type="submit">Entrar</button>
+      <p class="err" id="p-err"></p>
+    </form>
+    <p class="note">¿Olvidaste tu PIN? Pide a RH un código nuevo y da de alta este navegador otra vez.</p>
+  </section>
+
+  <!-- Aviso y convenio -->
+  <section id="v-consent" class="card hidden">
+    <h2>Antes de empezar</h2>
+    <div class="doc"><b>Aviso de privacidad</b><p id="c-notice"></p></div>
+    <div class="doc"><b>Acuerdo de registro electrónico de jornada</b><p id="c-agreement"></p></div>
+    <label class="check"><input type="checkbox" id="c-ok"> Leí y acepto el aviso de privacidad y el acuerdo de registro electrónico.</label>
+    <button class="btn primary" id="b-consent" disabled>Aceptar y continuar</button>
+    <p class="err" id="c-err"></p>
+  </section>
+
+  <!-- Equipo dado de baja -->
+  <section id="v-revoked" class="card hidden">
+    <h2>Este navegador fue dado de baja</h2>
+    <p>Recursos Humanos dio de baja este equipo en el portal. Ya no se puede registrar aquí.</p>
+    <p id="r-pending"></p>
+    <button class="btn" id="b-reset">Dar de alta otra vez</button>
+  </section>
+
+  <!-- Inicio -->
+  <section id="v-home" class="hidden">
+    <div id="corr-banner" class="banner warn hidden"></div>
+    <div id="rev-banner" class="banner ok hidden"></div>
+    <div id="loc-banner" class="banner bad hidden"></div>
+    <div class="card status">
+      <span class="label">Estado actual</span>
+      <h1 id="h-status">Sin registro hoy</h1>
+      <p id="h-since" class="muted"></p>
+      <div class="kpis">
+        <div><b id="k-work">0 h 00</b><span>Jornada hoy</span></div>
+        <div><b id="k-rest">0 h 00</b><span>Descanso hoy</span></div>
+      </div>
+    </div>
+    <div class="actions">
+      <button class="btn primary big" id="b-main">Iniciar jornada</button>
+      <button class="btn big hidden" id="b-second">Tomar descanso</button>
+      <div class="row">
+        <select id="s-other">
+          <option value="">Otra situación…</option>
+          <option value="TRASLADO">Traslado</option>
+          <option value="CAPACITACION">Capacitación</option>
+          <option value="DESCANSO_FUERA">Descanso fuera de sitio</option>
+          <option value="GUARDIA_DISPONIBLE">Guardia disponible</option>
+          <option value="LLAMADO_EXTRAORDINARIO">Llamado extraordinario</option>
+          <option value="EMERGENCIA_OPERATIVA">Emergencia operativa</option>
+        </select>
+        <button class="btn" id="b-other">Registrar</button>
+      </div>
+      <button class="btn danger hidden" id="b-end">Terminar jornada</button>
+    </div>
+    <div class="card">
+      <h3>Registros de hoy</h3>
+      <ul id="today" class="list"></ul>
+    </div>
+    <p class="foot" id="sync"></p>
+  </section>
+
+  <!-- Terminar jornada -->
+  <section id="v-close" class="card hidden">
+    <h2>Terminar jornada</h2>
+    <p>Hoy llevas <b id="x-work"></b> de jornada y <b id="x-rest"></b> de descanso, según los registros de este equipo.</p>
+    <label class="check"><input type="checkbox" id="x-dispute"> No estoy de acuerdo con estas horas</label>
+    <label id="x-why" class="hidden">¿Por qué?<textarea id="x-comment" rows="3" maxlength="500"></textarea></label>
+    <div class="row">
+      <button class="btn" id="b-close-cancel">Cancelar</button>
+      <button class="btn danger" id="b-close-ok">Terminar jornada</button>
+    </div>
+    <p class="err" id="x-err"></p>
+  </section>
+
+  <!-- Correcciones -->
+  <section id="v-corr" class="hidden">
+    <div class="card"><h2>Correcciones propuestas por RH</h2><p class="muted">El registro original no se borra. Solo si aceptas cambian tus horas.</p></div>
+    <div id="corr-list"></div>
+    <button class="btn" id="b-corr-back">Regresar</button>
+  </section>
+</main>
+
+<div id="toast" class="toast hidden"></div>
+<script src="registro.js?v=1.1"></script>
+</body>
+</html>

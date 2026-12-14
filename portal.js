@@ -330,6 +330,7 @@ async function loadPerson() {
   try {
     const from = new Date($("p-from").value + "T00:00:00"), to = new Date($("p-to").value + "T23:59:59");
     const rows = (await rpc("worker_timeline", { p_worker: w, p_from: from.toISOString(), p_to: to.toISOString() })) || [];
+    S.pRows = rows;
     rows.sort((a, b) => new Date(b.occurred_at) - new Date(a.occurred_at));
     $("p-table").innerHTML = `<thead><tr><th>Fecha y hora</th><th>Registro</th><th>Detalle</th><th>Hora</th><th>Recibido</th><th></th></tr></thead><tbody>` +
       (rows.map((r) => `<tr class="click" data-e="${r.event_id}">
@@ -352,7 +353,7 @@ function detail(r) {
   if (r.type_code === "fp.jornada.ack") return p.response === "dispute" ? `Inconformidad: ${p.comment || "(sin comentario)"}` : "De acuerdo";
   if (r.type_code === "fp.ops.note") return p.text || "";
   if (r.type_code === "fp.location.late") { const t = Number(p.obtained_after_s || 0);
-    return `Ubicación obtenida ${t >= 120 ? Math.round(t / 60) + " min" : t + " s"} después del registro anterior sin GPS (firmada aparte; el registro original no cambia)`; }
+    return `Ubicación obtenida ${dur(t)} después del registro sin GPS (firmada aparte; el registro original no cambia)`; }
   if (r.type_code === "fp.admin.correction") {
     const rp = p.replacement || {};
     return `${CORR_ACTION[p.action] || p.action}: ${p.reason || ""}${rp.status ? ` → ${STATUS[rp.status] || rp.status} ${fDT(rp.occurred_at)}` : ""}`;
@@ -385,18 +386,26 @@ async function verifyEvidence(ev) {
   return { hashOk, sigOk, chainOk, c };
 }
 
+const dur = (t) => t < 60 ? `${t} s` : `${Math.floor(t / 60)} min${t % 60 ? " " + (t % 60) + " s" : ""}`;
 function locText(ev, c) {
   const l = c.location || {};
   if (ev.lat != null) {
     const src = { gps: "GPS", red: "red celular/wifi", reciente: "última posición del teléfono", gps_previo: "GPS activo antes del registro" }[l.source];
     const age = l.fix_at ? Math.round((new Date(ev.occurred_at) - new Date(l.fix_at)) / 1000) : null;
-    const ageTxt = age != null && age > 10 ? `, tomada ${age >= 120 ? Math.round(age / 60) + " min" : age + " s"} antes del registro` : "";
+    const ageTxt = age != null && age > 10 ? `, tomada ${dur(age)} antes del registro` : "";
     return `${Number(ev.lat).toFixed(5)}, ${Number(ev.lon).toFixed(5)} (±${Math.round(ev.accuracy_m || 0)} m${src ? ", " + src : ""}${ageTxt}) · <a href="https://www.google.com/maps?q=${ev.lat},${ev.lon}" target="_blank" rel="noopener">ver mapa</a>`;
   }
   if (l.unavailable) return `Sin ubicación medida — motivo registrado por el teléfono: ${esc(LOC_WHY[l.unavailable] || l.unavailable)}` +
-    (l.declared_site ? `. Ubicación DECLARADA de la tablet (no medida): ${esc(l.declared_site)}` : "") +
-    `. Si el teléfono la obtuvo después, aparece como «Ubicación complementaria» en el historial.`;
+    (l.declared_site ? `. Ubicación DECLARADA de la tablet (no medida): ${esc(l.declared_site)}` : "") + lateText(ev);
   return "No se tomó ubicación (registro de una versión anterior de la app)";
+}
+// Ubicación complementaria ligada al registro (si el teléfono la obtuvo después).
+function lateText(ev) {
+  const late = (S.pRows || []).find((x) => x.type_code === "fp.location.late" && x.payload?.target_event_id === (ev.event_id || ev.id));
+  if (!late) return ". Si el teléfono la obtiene después, aparece como «Ubicación complementaria» en el historial.";
+  const t = Number(late.payload.obtained_after_s || 0);
+  return `.<br><b>Ubicación complementaria:</b> obtenida ${dur(t)} después, a las ${esc(fT(late.occurred_at))}, en un registro firmado aparte` +
+    (late.lat != null ? ` — ${Number(late.lat).toFixed(5)}, ${Number(late.lon).toFixed(5)} (±${Math.round(late.accuracy_m || 0)} m) · <a href="https://www.google.com/maps?q=${late.lat},${late.lon}" target="_blank" rel="noopener">ver mapa</a>` : " (sus coordenadas y su propia constancia están en esa fila del historial)") + ".";
 }
 async function openProof(id) {
   $("m-body").innerHTML = `<p class="muted">Verificando el registro…</p>`; $("modal").classList.remove("hidden");

@@ -27,7 +27,7 @@ const statusColor = (s) => ({ EN_TURNO: "green", CAPACITACION: "green", LLAMADO_
 const statusTex = (s) => ({ green: "textura-verde.jpg", terra: "textura-terracota.jpg" }[statusColor(s)] || "textura-pizarra.jpg");
 const CONF = { A: "Hora verificada con el servidor", B: "Hora por reloj interno del equipo", C: "Hora del teléfono (sin verificar)" };
 const TYPES = {
-  "fp.jornada.status": "Cambio de situación", "fp.jornada.close": "Cierre de jornada",
+  "fp.jornada.status": "Cambio de situación", "fp.jornada.close": "Cierre de jornada", "fp.location.late": "Ubicación complementaria",
   "fp.jornada.ack": "Respuesta del trabajador", "fp.ops.note": "Nota", "fp.admin.consent": "Aviso aceptado",
   "fp.admin.agreement": "Acuerdo de registro electrónico", "fp.emergency.declare": "Emergencia declarada",
   "fp.emergency.close": "Emergencia cerrada", "fp.ops.handover": "Entrega de turno", "fp.safety.observation": "Observación de seguridad",
@@ -150,7 +150,7 @@ async function enter() {
     $("nav").querySelector('[data-tab="accesos"]').classList.toggle("hidden", !can("roles.manage"));
     $("b-add-missing").classList.toggle("hidden", !can("labor.correct"));
     tab("vivo");
-    refreshCorrBadge();
+    refreshCorrBadge(); refreshDevBadge();
     await mustChangePassword();
   } catch (err) { show("v-login"); $("f-login").classList.remove("hidden"); $("f-mfa").classList.add("hidden"); $("l-err").textContent = err.message; await sb.auth.signOut(); }
 }
@@ -170,7 +170,7 @@ function tab(t) {
   document.querySelectorAll("#nav button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
   document.querySelectorAll(".tab").forEach((s) => s.classList.toggle("hidden", s.id !== "t-" + t));
   clearInterval(S.liveTimer);
-  if (t === "vivo") { loadLive(); S.liveTimer = setInterval(loadLive, 60000); }
+  if (t === "vivo") { loadLive(); S.liveTimer = setInterval(() => { if (!document.hidden) loadLive(); }, 20000); }
   if (t === "jornadas") loadWeek();
   if (t === "persona") loadPerson();
   if (t === "personal") loadPeople();
@@ -193,6 +193,17 @@ function fillSelects() {
 
 // ---------------- En vivo ----------------
 $("b-vivo").onclick = () => loadLive();
+function liveAgo() {
+  if (!S.liveAt) return;
+  const s = Math.round((Date.now() - S.liveAt) / 1000);
+  $("vivo-upd").textContent = `Actualizado ${s < 5 ? "ahora" : "hace " + s + " s"} · se actualiza cada 20 segundos`;
+}
+setInterval(liveAgo, 5000);
+// Al volver a la ventana del portal, actualizar de inmediato.
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && !$("t-vivo").classList.contains("hidden")) loadLive();
+  if (!document.hidden) { refreshCorrBadge(); refreshDevBadge(); }
+});
 async function loadLive() {
   try {
     const rows = await rpc("live_status");
@@ -225,7 +236,7 @@ async function loadLive() {
         </div>
       </div>`).join("") : `<p class="muted">Aún no hay trabajadores activos.</p>`;
     $("vivo-list").querySelectorAll(".card").forEach((c) => c.onclick = () => { $("p-worker").value = c.dataset.w; tab("persona"); });
-    $("vivo-upd").textContent = "Actualizado " + fT(new Date()) + " · se actualiza cada minuto";
+    S.liveAt = Date.now(); liveAgo();
   } catch (e) { toast(e.message); }
 }
 
@@ -340,6 +351,8 @@ function detail(r) {
   if (r.type_code === "fp.jornada.close") { const s = p.summary || {}; return `Jornada ${p.work_date || ""}: ${h(s.work_minutes || 0)} h de jornada, ${h(s.rest_minutes || 0)} h de descanso`; }
   if (r.type_code === "fp.jornada.ack") return p.response === "dispute" ? `Inconformidad: ${p.comment || "(sin comentario)"}` : "De acuerdo";
   if (r.type_code === "fp.ops.note") return p.text || "";
+  if (r.type_code === "fp.location.late") { const t = Number(p.obtained_after_s || 0);
+    return `Ubicación obtenida ${t >= 120 ? Math.round(t / 60) + " min" : t + " s"} después del registro anterior sin GPS (firmada aparte; el registro original no cambia)`; }
   if (r.type_code === "fp.admin.correction") {
     const rp = p.replacement || {};
     return `${CORR_ACTION[p.action] || p.action}: ${p.reason || ""}${rp.status ? ` → ${STATUS[rp.status] || rp.status} ${fDT(rp.occurred_at)}` : ""}`;
@@ -375,10 +388,14 @@ async function verifyEvidence(ev) {
 function locText(ev, c) {
   const l = c.location || {};
   if (ev.lat != null) {
-    const src = { gps: "GPS", red: "red celular/wifi", reciente: "última posición del teléfono" }[l.source];
-    return `${Number(ev.lat).toFixed(5)}, ${Number(ev.lon).toFixed(5)} (±${Math.round(ev.accuracy_m || 0)} m${src ? ", " + src : ""}) · <a href="https://www.google.com/maps?q=${ev.lat},${ev.lon}" target="_blank" rel="noopener">ver mapa</a>`;
+    const src = { gps: "GPS", red: "red celular/wifi", reciente: "última posición del teléfono", gps_previo: "GPS activo antes del registro" }[l.source];
+    const age = l.fix_at ? Math.round((new Date(ev.occurred_at) - new Date(l.fix_at)) / 1000) : null;
+    const ageTxt = age != null && age > 10 ? `, tomada ${age >= 120 ? Math.round(age / 60) + " min" : age + " s"} antes del registro` : "";
+    return `${Number(ev.lat).toFixed(5)}, ${Number(ev.lon).toFixed(5)} (±${Math.round(ev.accuracy_m || 0)} m${src ? ", " + src : ""}${ageTxt}) · <a href="https://www.google.com/maps?q=${ev.lat},${ev.lon}" target="_blank" rel="noopener">ver mapa</a>`;
   }
-  if (l.unavailable) return `Sin ubicación — motivo registrado por el teléfono: ${esc(LOC_WHY[l.unavailable] || l.unavailable)}`;
+  if (l.unavailable) return `Sin ubicación medida — motivo registrado por el teléfono: ${esc(LOC_WHY[l.unavailable] || l.unavailable)}` +
+    (l.declared_site ? `. Ubicación DECLARADA de la tablet (no medida): ${esc(l.declared_site)}` : "") +
+    `. Si el teléfono la obtuvo después, aparece como «Ubicación complementaria» en el historial.`;
   return "No se tomó ubicación (registro de una versión anterior de la app)";
 }
 async function openProof(id) {
@@ -439,30 +456,63 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModal
 
 // ---------------- Personal ----------------
 const TYPE = { field: "Campo", office: "Oficina" };
-function loadPeople() {
+async function loadPeople() {
   const crew = (id) => S.org.crews.find((c) => c.id === id)?.name || "—";
-  const rows = [...S.workers].sort((a, b) => a.employee_number.localeCompare(b.employee_number));
+  let admin = [];
+  try { admin = (await rpc("workers_admin")) || []; } catch { /* sin permiso */ }
+  const info = Object.fromEntries(admin.map((a) => [a.id, a]));
+  const showOff = $("w-show-off")?.checked;
+  const all = [...S.workers].sort((a, b) => a.employee_number.localeCompare(b.employee_number));
+  const off = all.filter((w) => w.status !== "active").length;
+  const rows = all.filter((w) => showOff || w.status === "active");
   $("w-table").innerHTML = `<thead><tr><th>Número</th><th>Nombre</th><th>Tipo</th><th>Cuadrilla</th><th>Estado</th><th></th></tr></thead><tbody>` +
-    (rows.map((w) => `<tr>
-      <td>${esc(w.employee_number)}</td><td><b>${esc(S.names[w.id] || "—")}</b></td>
+    (rows.map((w) => {
+      const i = info[w.id] || {}; const fresh = i.events === 0 && i.devices === 0;
+      const act = w.status === "active";
+      return `<tr class="${act ? "" : "off"}">
+      <td>${esc(w.employee_number)}</td><td><b>${esc(S.names[w.id] || "—")}</b>${i.events != null ? `<div class="muted small">${i.events} registro${i.events === 1 ? "" : "s"}</div>` : ""}</td>
       <td>${esc(TYPE[w.worker_type] || w.worker_type)}</td><td>${esc(crew(w.crew_id))}</td>
-      <td>${w.status === "active" ? `<span class="pill A">Activo</span>` : `<span class="pill C">${esc(w.status)}</span>`}</td>
-      <td><button class="btn ghost sm" data-pin="${w.id}">Cambiar PIN</button></td></tr>`).join("") ||
-      `<tr><td colspan="6" class="empty">Aún no hay trabajadores.</td></tr>`) + "</tbody>";
-  $("w-table").querySelectorAll("button[data-pin]").forEach((b) => b.onclick = async () => {
+      <td>${act ? `<span class="pill A">Activo</span>` : `<span class="pill C">Baja</span>`}</td>
+      <td><div class="row gap">${act ? `<button class="btn ghost sm" data-pin="${w.id}">Cambiar PIN</button>
+        <button class="btn ghost sm" data-off="${w.id}">Dar de baja</button>` : `<button class="btn ghost sm" data-on="${w.id}">Reactivar</button>`}
+        ${fresh ? `<button class="btn danger sm" data-del="${w.id}">Eliminar</button>` : ""}</div></td></tr>`;
+    }).join("") || `<tr><td colspan="6" class="empty">Aún no hay trabajadores.</td></tr>`) + "</tbody>";
+  $("w-off-note").innerHTML = off ? `<label class="inline"><input type="checkbox" id="w-show-off" ${showOff ? "checked" : ""}> Mostrar dados de baja (${off})</label>` : "";
+  if ($("w-show-off")) $("w-show-off").onchange = loadPeople;
+  const T = $("w-table");
+  T.querySelectorAll("button[data-pin]").forEach((b) => b.onclick = async () => {
     const pin = prompt("Nuevo PIN de 6 dígitos para la tablet de cuadrilla:");
     if (pin === null) return;
     if (!/^\d{6}$/.test(pin)) { toast("El PIN debe tener 6 dígitos."); return; }
     try { await rpc("set_worker_pin", { p_worker: b.dataset.pin, p_pin: pin }); toast("PIN actualizado. La tablet lo recibe al sincronizar."); }
     catch (e) { toast(e.message); }
   });
+  T.querySelectorAll("button[data-off]").forEach((b) => b.onclick = async () => {
+    const who = S.names[b.dataset.off] || "este trabajador";
+    const reason = prompt(`Dar de baja a ${who}.\n\nSu historial se conserva completo y puede reactivarse. Deja de aparecer en En vivo y en las tablets.\n\nMotivo (queda en la bitácora):`);
+    if (!reason || !reason.trim()) return;
+    try { await rpc("set_worker_status", { p_worker: b.dataset.off, p_status: "inactive", p_reason: reason.trim() });
+      toast("Trabajador dado de baja. Si ya no usará su teléfono, dalo de baja también en Dispositivos.");
+      await reloadWorkers(); loadPeople(); } catch (e) { toast(e.message); }
+  });
+  T.querySelectorAll("button[data-on]").forEach((b) => b.onclick = async () => {
+    try { await rpc("set_worker_status", { p_worker: b.dataset.on, p_status: "active", p_reason: "reactivado" });
+      toast("Trabajador reactivado."); await reloadWorkers(); loadPeople(); } catch (e) { toast(e.message); }
+  });
+  T.querySelectorAll("button[data-del]").forEach((b) => b.onclick = async () => {
+    const who = S.names[b.dataset.del] || "este trabajador";
+    if (!confirmTyped(`Eliminar a ${who} por completo.\n\nSolo es posible porque nunca registró nada. No se puede deshacer.\n\nEscribe ELIMINAR para confirmar:`)) return;
+    try { await rpc("delete_worker", { p_worker: b.dataset.del }); toast("Trabajador eliminado."); await reloadWorkers(); loadPeople(); }
+    catch (e) { toast(e.message); }
+  });
 }
+const confirmTyped = (msg) => (prompt(msg) || "").trim().toUpperCase() === "ELIMINAR";
 $("f-worker").addEventListener("submit", async (e) => {
   e.preventDefault(); $("w-err").textContent = "";
   try {
     await rpc("create_worker_full", {
       p_employee_number: $("w-num").value.trim(), p_full_name: $("w-name").value.trim(),
-      p_worker_type: $("w-type").value, p_pin: $("w-pin").value.trim(), p_crew: $("w-crew").value || null,
+      p_worker_type: $("w-type").value, p_pin: $("w-pin").value.trim() || null, p_crew: $("w-crew").value || null,
     });
     toast("Trabajador dado de alta.");
     $("f-worker").reset();
@@ -609,7 +659,7 @@ async function loadProblems() {
     box.querySelectorAll("button[data-p]").forEach((b) => b.onclick = async () => {
       const res = prompt("¿Qué se hizo para resolverlo? (queda en la bitácora)");
       if (!res || res.trim().length < 3) return;
-      try { await rpc("close_problem", { p_id: b.dataset.p, p_resolution: res.trim() }); toast("Problema cerrado."); loadProblems(); }
+      try { await rpc("close_problem", { p_id: b.dataset.p, p_resolution: res.trim() }); toast("Problema cerrado. El trabajador verá la respuesta en su app."); loadProblems(); refreshDevBadge(); }
       catch (e) { toast(e.message); }
     });
     box.classList.remove("hidden");
@@ -620,15 +670,22 @@ async function loadDevices() {
   loadProblems();
   try {
     const rows = (await rpc("devices")) || [];
+    const sites = Object.fromEntries(((await rpc("device_sites").catch(() => [])) || []).map((x) => [x.id, x.site_label]));
     const owner = (await rpc("live_status")).reduce((m, r) => (r.device_id && (m[r.device_id] = name(r.worker_id, r.employee_number)), m), {});
     $("d-table").innerHTML = `<thead><tr><th>Equipo</th><th>Usado por</th><th>Estado</th><th>Registros</th><th>Último envío</th><th></th></tr></thead><tbody>` +
       (rows.map((d) => `<tr>
-        <td><b>${esc(d.model || d.platform || "Equipo")}</b><div class="muted small">${d.mode === "kiosk" ? "Tablet de cuadrilla" : d.platform === "web" ? "Registro web" : "Teléfono personal"} · alta ${esc(fDT(d.enrolled_at))}${d.app_version ? ` · v${esc(String(d.app_version).replace(/^v/, ""))}` : ""}</div></td>
+        <td><b>${esc(d.model || d.platform || "Equipo")}</b><div class="muted small">${d.mode === "kiosk" ? "Tablet de cuadrilla" : d.platform === "web" ? "Registro web" : "Teléfono personal"} · alta ${esc(fDT(d.enrolled_at))}${d.app_version ? ` · v${esc(String(d.app_version).replace(/^v/, ""))}` : ""}</div>${d.mode === "kiosk" && d.status === "active" ? `<div class="small">Sitio fijo: <b>${esc(sites[d.id] || "sin definir")}</b> <button class="link" data-site="${d.id}" data-cur="${esc(sites[d.id] || "")}">${sites[d.id] ? "Cambiar" : "Definir"}</button></div>` : ""}</td>
         <td>${esc(owner[d.id] || "—")}</td>
         <td>${d.status === "active" ? `<span class="pill A">Activo</span>` : `<span class="pill C">${esc(d.status === "revoked" ? "Dado de baja" : d.status)}</span>`}</td>
         <td class="num">${esc(d.last_seq ?? 0)}</td><td>${esc(ago(d.last_received_at))}</td>
         <td>${d.status === "active" ? `<button class="btn danger sm" data-d="${d.id}">Dar de baja</button>` : ""}</td></tr>`).join("") ||
         `<tr><td colspan="6" class="empty">Sin dispositivos registrados.</td></tr>`) + "</tbody>";
+    $("d-table").querySelectorAll("button[data-site]").forEach((b) => b.onclick = async () => {
+      const v = prompt("¿Dónde está fija esta tablet? Ej.: Estación de compresión 2, Reynosa.\nSi un registro no logra GPS, se anota este sitio como ubicación DECLARADA (no medida). Déjalo vacío para quitarlo.", b.dataset.cur);
+      if (v === null) return;
+      try { await rpc("set_device_site", { p_device: b.dataset.site, p_label: v }); toast("Sitio guardado. La tablet lo recibe al sincronizar."); loadDevices(); }
+      catch (e) { toast(e.message); }
+    });
     $("d-table").querySelectorAll("button[data-d]").forEach((b) => b.onclick = async () => {
       const reason = prompt("Motivo de la baja (queda en la bitácora). Ej.: teléfono extraviado, cambio de equipo:");
       if (!reason || !reason.trim()) return;
@@ -859,6 +916,12 @@ function openCorrection(workerId, row) {
 }
 $("b-add-missing").onclick = () => { const w = $("p-worker").value; if (w) openCorrection(w, null); };
 
+async function refreshDevBadge() {
+  try {
+    const n = ((await rpc("problem_reports", { p_status: "open" })) || []).length;
+    $("dev-badge").textContent = n; $("dev-badge").classList.toggle("hidden", !n);
+  } catch { /* sin permiso */ }
+}
 async function refreshCorrBadge() {
   try {
     const [corr, dsp] = await Promise.all([

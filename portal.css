@@ -131,3 +131,10 @@ dl.kv dt{color:var(--muted);font-size:12px} dl.kv dd{margin:0;overflow-wrap:anyw
 h3.sub{margin:22px 0 4px}
 .stack label.check{flex-direction:row;align-items:center;gap:8px;font-weight:400}
 .stack label.check input{width:auto}
+
+/* 1.8 */
+.badge#dev-badge{margin-left:4px}
+tr.off td{color:var(--muted)}
+button.link{background:none;border:0;padding:0;color:var(--green,#125640);text-decoration:underline;cursor:pointer;font:inherit;font-size:12px}
+label.inline{display:inline-flex;align-items:center;gap:6px;font-weight:400}
+label.inline input{width:auto;margin:0}

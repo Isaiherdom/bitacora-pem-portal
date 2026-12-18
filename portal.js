@@ -346,9 +346,24 @@ async function loadPerson() {
     });
   } catch (e) { toast(e.message); }
 }
+// Cómo se verificó a la persona en cada movimiento (app 0.3.13 en adelante).
+const VERIF_SHORT = { huella: "verificado con huella/rostro", pin: "verificado con PIN", pin_rh: "verificado con PIN de RH", sin_verificacion: "⚠ sin verificación" };
+const VERIF_LONG = {
+  huella: "Huella o rostro, comprobado por el propio teléfono (el dato biométrico nunca sale del equipo; la empresa no lo recibe).",
+  pin: "PIN personal del trabajador, comprobado en su teléfono.",
+  pin_rh: "PIN asignado por Recursos Humanos, comprobado en la tablet de cuadrilla.",
+  sin_verificacion: "No se pudo verificar a la persona (huella y PIN no disponibles). El registro se guardó para no impedir el registro de la jornada; conviene confirmarlo con el trabajador.",
+};
+function verifText(c) {
+  if (c.type !== "fp.jornada.status") return "";
+  const v = (c.payload || {}).verified;
+  return v ? `<dt>Verificación de identidad</dt><dd>${esc(VERIF_LONG[v] || v)}</dd>`
+           : `<dt>Verificación de identidad</dt><dd class="muted">No indicada (registro de una versión anterior de la app; el teléfono se abrió con PIN o huella).</dd>`;
+}
 function detail(r) {
   const p = r.payload || {};
-  if (r.type_code === "fp.jornada.status") return (p.reason === "fin_de_jornada" ? "Fin de jornada → " : "") + (STATUS[p.status] || p.status || "");
+  if (r.type_code === "fp.jornada.status") return (p.reason === "fin_de_jornada" ? "Fin de jornada → " : "") + (STATUS[p.status] || p.status || "") +
+    (p.verified ? ` · ${VERIF_SHORT[p.verified] || p.verified}` : "");
   if (r.type_code === "fp.jornada.close") { const s = p.summary || {}; return `Jornada ${p.work_date || ""}: ${h(s.work_minutes || 0)} h de jornada, ${h(s.rest_minutes || 0)} h de descanso`; }
   if (r.type_code === "fp.jornada.ack") return p.response === "dispute" ? `Inconformidad: ${p.comment || "(sin comentario)"}` : "De acuerdo";
   if (r.type_code === "fp.ops.note") return p.text || "";
@@ -437,6 +452,7 @@ async function openProof(id) {
         <dt>Hora que marcaba el teléfono</dt><dd>${esc(fFull(ev.device_clock_at))}</dd>
         <dt>Recibido en el servidor</dt><dd>${esc(fFull(ev.received_at))}</dd>
         <dt>Ubicación al registrar</dt><dd>${locText(ev, c)}</dd>
+        ${verifText(c)}
         <dt>Dispositivo</dt><dd>${esc(ev.device_model || "")} · ${ev.device_mode === "kiosk" ? "tablet de cuadrilla" : "teléfono personal"} · registro n.º ${esc(ev.seq)}</dd>
       </dl>
       ${photos.length ? `<h3>Fotografías de evidencia</h3><div class="photos">${photos.join("")}</div>` : ""}
